@@ -49,6 +49,9 @@ export function createProviderLimitAutoResumeScheduler(
 
   const schedule = (goalId: string): void => {
     clear();
+    if (process.env.PI_CODEX_GOAL_PROVIDER_LIMIT_AUTO_RESUME === "0") {
+      return;
+    }
     scheduleTimer(goalId, PROVIDER_LIMIT_AUTO_RESUME_MS);
   };
 
