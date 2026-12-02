@@ -228,6 +228,8 @@
       }
     ],
     "import/no-mutable-exports": "error",
+    "typescript/no-require-imports": "error",
+    "repo-policy/no-test-imports": "error",
     "complexity": [
       "error",
       {

@@ -24,7 +24,7 @@ function project(t: TestContext): string {
   writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(
     join(directory, "tsconfig.json"),
-    JSON.stringify({ extends: join(root, "tsconfig.json"), include: ["**/*.ts"] }),
+    JSON.stringify({ extends: join(root, "tsconfig.json"), include: ["**/*.ts", "**/*.mjs"] }),
   );
   return directory;
 }

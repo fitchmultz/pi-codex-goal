@@ -271,6 +271,56 @@ nodeTest(
       /Oxlint policy requires error severity in override\[\d+\] \(src\/\*\*\/\*\.ts\): repo-policy\/no-disables/,
     );
 
+    const disabledRequireImports = cloneLint(originalLint);
+    assert.ok(isRecord(disabledRequireImports.rules));
+    disabledRequireImports.rules["typescript/no-require-imports"] = "off";
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      disabledRequireImports,
+      /Oxlint policy downgrade in root rules: typescript\/no-require-imports/,
+    );
+
+    const overrideDisabledRequireImports = cloneLint(originalLint);
+    assert.ok(Array.isArray(overrideDisabledRequireImports.overrides));
+    overrideDisabledRequireImports.overrides.push({
+      files: ["test/**/*.test.ts"],
+      rules: { "typescript/no-require-imports": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      overrideDisabledRequireImports,
+      /Oxlint policy requires error severity in override\[\d+\] \(test\/\*\*\/\*\.test\.ts\): typescript\/no-require-imports/,
+    );
+
+    const disabledTestImportsRule = cloneLint(originalLint);
+    assert.ok(isRecord(disabledTestImportsRule.rules));
+    disabledTestImportsRule.rules["repo-policy/no-test-imports"] = "off";
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      disabledTestImportsRule,
+      /Oxlint policy downgrade in root rules: repo-policy\/no-test-imports/,
+    );
+
+    const overrideDisabledTestImportsRule = cloneLint(originalLint);
+    assert.ok(Array.isArray(overrideDisabledTestImportsRule.overrides));
+    overrideDisabledTestImportsRule.overrides.push({
+      files: ["src/**/*.ts"],
+      rules: { "repo-policy/no-test-imports": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      overrideDisabledTestImportsRule,
+      /Oxlint policy requires error severity in override\[\d+\] \(src\/\*\*\/\*\.ts\): repo-policy\/no-test-imports/,
+    );
+
     writeFileSync(join(directory, "coverage-probe.ts"), "export const covered = true;\n");
     const discovered = run();
     assert.equal(discovered.status, 0, discovered.stdout + discovered.stderr);

@@ -16,7 +16,6 @@ import {
   REVIEWED_NODE_TEST_FLOATING_PROMISES_FLOOR,
   type RuleFloor,
 } from "./quality-floors.ts";
-import { checkSource } from "./quality-source.ts";
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
 const FORMAT = /\.(?:[cm]?[jt]sx?|jsonc?|mdx?|ya?ml|css|scss|less|html|vue|svelte|graphql|gql)$/;
@@ -40,6 +39,8 @@ const COMMANDS = {
 const REQUIRED_PLUGINS = ["eslint", "typescript", "unicorn", "oxc", "import", "promise"] as const;
 const SUPPRESSIONS_PLUGIN = "./scripts/oxlint-suppressions-plugin.mjs";
 const SUPPRESSIONS_RULE = "repo-policy/no-disables";
+const TEST_IMPORTS_RULE = "repo-policy/no-test-imports";
+const REQUIRE_IMPORTS_RULE = "typescript/no-require-imports";
 const REQUIRED_CATEGORIES = ["correctness", "suspicious", "perf"] as const;
 const STRUCTURAL_RULE_NAMES = new Set(["complexity", "max-depth", "max-params", "max-lines"]);
 const FORBIDDEN_STRUCTURAL_RULES = new Set(["max-lines-per-function", "max-statements"]);
@@ -247,6 +248,8 @@ function checkRootRules(rules: Record<string, unknown>): void {
     checkRequiredRule(name, rules[name], floor, "root");
   }
   checkRequiredRule(SUPPRESSIONS_RULE, rules[SUPPRESSIONS_RULE], ERROR_ONLY, "root");
+  checkRequiredRule(TEST_IMPORTS_RULE, rules[TEST_IMPORTS_RULE], ERROR_ONLY, "root");
+  checkRequiredRule(REQUIRE_IMPORTS_RULE, rules[REQUIRE_IMPORTS_RULE], ERROR_ONLY, "root");
   for (const name of STRUCTURAL_RULE_NAMES) {
     checkStructuralEntry(name, rules[name], PRODUCTION_LIMITS, "root");
   }
@@ -375,7 +378,7 @@ function checkOverrideRule(name: string, entry: unknown, profile: OverrideProfil
   if (checkReviewedOverrideRule(name, entry, profile)) {
     return;
   }
-  if (name === SUPPRESSIONS_RULE) {
+  if (name === SUPPRESSIONS_RULE || name === TEST_IMPORTS_RULE || name === REQUIRE_IMPORTS_RULE) {
     checkRequiredRule(name, entry, ERROR_ONLY, profile.scope);
     return;
   }
@@ -392,6 +395,14 @@ function checkOverrideRule(name: string, entry: unknown, profile: OverrideProfil
   }
 }
 
+function isNonEmptyStringArray(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every((file): file is string => typeof file === "string" && file.length > 0)
+  );
+}
+
 function checkOverride(
   override: Record<string, unknown>,
   index: number,
@@ -406,11 +417,15 @@ function checkOverride(
     }
   }
   assert.ok(
-    Array.isArray(override.files) &&
-      override.files.length > 0 &&
-      override.files.every((file): file is string => typeof file === "string" && file.length > 0),
+    isNonEmptyStringArray(override.files),
     `Oxlint override[${index}] must specify non-empty string files`,
   );
+  if (override.excludeFiles !== undefined) {
+    assert.ok(
+      isNonEmptyStringArray(override.excludeFiles),
+      `Oxlint override[${index}] excludeFiles must specify non-empty string files`,
+    );
+  }
   const profile = overrideProfile(override.files, index);
   assert.equal(
     override.jsPlugins,
@@ -595,9 +610,6 @@ export function checkPolicy(root: string): void {
   checkConfiguration(root, inventory);
   const sources = checkCoverage(root, inventory);
   checkCompiler(root, sources);
-  for (const file of sources) {
-    checkSource(file, readFileSync(join(root, file), "utf8"));
-  }
   console.log(
     `Policy and coverage: ${sources.length} maintained JS/TS files, one checked compiler project.`,
   );

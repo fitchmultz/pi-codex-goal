@@ -1,4 +1,12 @@
-const SELF_TARGETS = new Set(["repo-policy/no-disables", "repo-policy", "repo-policy/*", "*"]);
+import { posix, relative } from "node:path";
+
+const SELF_TARGETS = new Set([
+  "repo-policy/no-disables",
+  "repo-policy/no-test-imports",
+  "repo-policy",
+  "repo-policy/*",
+  "*",
+]);
 const JS_FILE = /\.[cm]?jsx?$/i;
 const TS_ESCAPE_COMMENT = /(?:^|\r?\n)[\s/*]*@ts-(?:ignore|nocheck|expect-error)/;
 
@@ -48,6 +56,52 @@ const plugin = {
                 message: "Inline lint directives are forbidden in this repository.",
               });
             }
+          },
+        };
+      },
+    },
+    "no-test-imports": {
+      create(context) {
+        const file = relative(context.cwd, context.filename).replaceAll("\\", "/");
+        if (file === "test" || file.startsWith("test/")) {
+          return {};
+        }
+        const dir = posix.dirname(file);
+        /**
+         * @param {import("@oxlint/plugins").Ranged} node
+         * @param {string} specifier
+         */
+        const checkSpecifier = (node, specifier) => {
+          if (!specifier.startsWith(".")) {
+            return;
+          }
+          const target = posix.normalize(posix.join(dir, specifier));
+          if (target === "test" || target.startsWith("test/")) {
+            context.report({
+              node,
+              message: `Production or script source cannot import test-only path "${target}".`,
+            });
+          }
+        };
+        return {
+          ImportDeclaration(node) {
+            checkSpecifier(node.source, node.source.value);
+          },
+          ExportNamedDeclaration(node) {
+            if (node.source) {
+              checkSpecifier(node.source, node.source.value);
+            }
+          },
+          ExportAllDeclaration(node) {
+            checkSpecifier(node.source, node.source.value);
+          },
+          ImportExpression(node) {
+            if (node.source.type === "Literal" && typeof node.source.value === "string") {
+              checkSpecifier(node.source, node.source.value);
+            }
+          },
+          TSExternalModuleReference(node) {
+            checkSpecifier(node.expression, node.expression.value);
           },
         };
       },
