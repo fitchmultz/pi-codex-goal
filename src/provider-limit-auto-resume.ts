@@ -13,6 +13,7 @@ interface ProviderLimitAutoResumeScheduler {
 export function createProviderLimitAutoResumeScheduler(
   deps: ProviderLimitAutoResumeDeps,
 ): ProviderLimitAutoResumeScheduler {
+  const enabled = process.env.PI_CODEX_GOAL_PROVIDER_LIMIT_AUTO_RESUME !== "0";
   let scheduledGoalId: string | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let generation = 0;
@@ -49,7 +50,7 @@ export function createProviderLimitAutoResumeScheduler(
 
   const schedule = (goalId: string): void => {
     clear();
-    if (process.env.PI_CODEX_GOAL_PROVIDER_LIMIT_AUTO_RESUME === "0") {
+    if (!enabled) {
       return;
     }
     scheduleTimer(goalId, PROVIDER_LIMIT_AUTO_RESUME_MS);
