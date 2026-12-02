@@ -1,5 +1,6 @@
-import { posix, relative } from "node:path";
+import { posix, relative, resolve } from "node:path";
 
+const REPO_ROOT = resolve(import.meta.dirname, "..");
 const SELF_TARGETS = new Set([
   "repo-policy/no-disables",
   "repo-policy/no-test-imports",
@@ -62,7 +63,10 @@ const plugin = {
     },
     "no-test-imports": {
       create(context) {
-        const file = relative(context.cwd, context.filename).replaceAll("\\", "/");
+        const file = relative(REPO_ROOT, resolve(context.cwd, context.filename)).replaceAll(
+          "\\",
+          "/",
+        );
         if (file === "test" || file.startsWith("test/")) {
           return {};
         }
