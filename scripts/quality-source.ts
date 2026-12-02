@@ -3,12 +3,12 @@ import { dirname, posix } from "node:path";
 import {
   parseSync,
   Visitor,
-  type Function as AstFunction,
   type CallExpression,
+  type Function as AstFunction,
   type ObjectExpression,
+  type ObjectProperty,
   type ObjectPropertyKind,
   type Program,
-  type ObjectProperty,
 } from "oxc-parser";
 
 interface Site {
@@ -29,40 +29,6 @@ function exportedFunction(program: Program, name: string): AstFunction | undefin
     }
   }
   return undefined;
-}
-
-function compactionSites(program: Program): Site[] {
-  const fn = exportedFunction(program, "filterGoalCompactionInput");
-  assert.ok(fn?.body, "QX-002: missing compaction filter");
-  const sites: Site[] = [];
-  for (const statement of fn.body.body) {
-    if (
-      statement.type !== "ExpressionStatement" ||
-      statement.expression.type !== "AssignmentExpression"
-    ) {
-      continue;
-    }
-    const { left } = statement.expression;
-    if (
-      left.type === "MemberExpression" &&
-      !left.computed &&
-      left.object.type === "Identifier" &&
-      left.object.name === "preparation" &&
-      left.property.type === "Identifier"
-    ) {
-      sites.push({
-        start: statement.start,
-        id: "QX-002",
-        rule: "no-param-reassign",
-        operation: left.property.name,
-      });
-    }
-  }
-  assert.deepEqual(sites.map((site) => site.operation).sort(), [
-    "messagesToSummarize",
-    "turnPrefixMessages",
-  ]);
-  return sites;
 }
 
 function namedProperty(properties: ObjectPropertyKind[], name: string): ObjectProperty | undefined {
@@ -128,12 +94,7 @@ function toolSites(program: Program): Site[] {
 export function checkSource(file: string, source: string): void {
   const parsed = parseSync(file, source);
   assert.deepEqual(parsed.errors, [], `${file}: parser errors`);
-  let sites: Site[] = [];
-  if (file === "src/goal-compaction.ts") {
-    sites = compactionSites(parsed.program);
-  } else if (file === "src/tools.ts") {
-    sites = toolSites(parsed.program);
-  }
+  const sites = file === "src/tools.ts" ? toolSites(parsed.program) : [];
   const used = new Set<Site>();
   for (const comment of parsed.comments) {
     const text = comment.value.trim();

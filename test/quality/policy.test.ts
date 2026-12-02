@@ -18,7 +18,7 @@ import { isRecord } from "../../src/validation.ts";
 const root = resolve(import.meta.dirname, "../..");
 
 nodeTest(
-  "the actual policy gate rejects category downgrades and omitted maintained compiler inputs",
+  "the actual policy gate rejects category downgrades, omitted compiler inputs, and strictness relaxations",
   (t) => {
     const scratch = mkdtempSync(join(tmpdir(), "goal-policy-"));
     const directory = join(scratch, "linked");
@@ -60,7 +60,7 @@ nodeTest(
     writeFileSync(lintPath, JSON.stringify(lint));
     const weakened = run();
     assert.equal(weakened.status, 1, weakened.stdout + weakened.stderr);
-    assert.match(weakened.stderr, /Oxlint policy differs from Appendix A/);
+    assert.match(weakened.stderr, /Oxlint policy downgrade in root rules: use-isnan/);
     writeFileSync(lintPath, originalLint);
 
     writeFileSync(join(directory, "coverage-probe.ts"), "export const covered = true;\n");

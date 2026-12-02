@@ -32,11 +32,9 @@ function isGoalControlMessage(message: unknown): boolean {
 
 /** Filter only summarization copies; retain objectives, work, cuts, and file tracking. */
 export function filterGoalCompactionInput(preparation: GoalCompactionInput): void {
-  // oxlint-disable-next-line no-param-reassign -- QX-002: Pi consumes this preparation after the hook.
   preparation.messagesToSummarize = preparation.messagesToSummarize.filter(
     (message) => !isGoalControlMessage(message),
   );
-  // oxlint-disable-next-line no-param-reassign -- QX-002: Pi consumes this preparation after the hook.
   preparation.turnPrefixMessages = preparation.turnPrefixMessages.filter(
     (message) => !isGoalControlMessage(message),
   );

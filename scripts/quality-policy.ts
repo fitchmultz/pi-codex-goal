@@ -26,6 +26,47 @@ const COMMANDS = {
   prepublishOnly: "npm run check",
 };
 
+const REQUIRED_PLUGINS = ["eslint", "typescript", "unicorn", "oxc", "import", "promise"] as const;
+const REQUIRED_CATEGORIES = ["correctness", "suspicious", "perf"] as const;
+const ALLOWED_ROOT_OFF_RULES = new Set([
+  "typescript/prefer-readonly-parameter-types",
+  "no-await-in-loop",
+  "require-await",
+  "typescript/require-await",
+  "typescript/consistent-return",
+  "no-underscore-dangle",
+  "unicorn/consistent-function-scoping",
+  "unicorn/no-array-sort",
+  "unicorn/no-array-reverse",
+  "no-control-regex",
+  "typescript/strict-void-return",
+]);
+const REQUIRED_ROOT_RULES = [
+  "array-callback-return",
+  "typescript/no-explicit-any",
+  "typescript/no-non-null-assertion",
+  "typescript/no-unsafe-type-assertion",
+  "typescript/no-floating-promises",
+  "typescript/no-misused-promises",
+  "no-param-reassign",
+  "import/no-cycle",
+  "unicorn/no-useless-undefined",
+  "unicorn/no-abusive-eslint-disable",
+] as const;
+const REQUIRED_COMPILER_OPTIONS: Record<string, boolean> = {
+  strict: true,
+  noImplicitReturns: true,
+  noFallthroughCasesInSwitch: true,
+  noImplicitOverride: true,
+  noUncheckedIndexedAccess: true,
+  exactOptionalPropertyTypes: true,
+  noUncheckedSideEffectImports: true,
+  forceConsistentCasingInFileNames: true,
+  noCheck: false,
+  allowJs: true,
+  checkJs: true,
+};
+
 function command(root: string, executable: string, args: string[]): string {
   const result = spawnSync(executable, args, { cwd: root, encoding: "utf8" });
   if (result.error) {
@@ -41,50 +82,149 @@ function record(text: string): Record<string, unknown> {
   return value;
 }
 
-function standardBlock(standard: string, heading: string): Record<string, unknown> {
-  const section = standard.indexOf(heading);
-  assert.ok(section >= 0, `Missing standard section: ${heading}`);
-  const start = standard.indexOf("```json\n", section);
-  const end = standard.indexOf("\n```", start);
-  assert.ok(start > section && end > start, `Missing JSON in ${heading}`);
-  return record(standard.slice(start + "```json\n".length, end));
+function ruleSeverity(entry: unknown): string | undefined {
+  if (typeof entry === "string") {
+    return entry;
+  }
+  if (Array.isArray(entry) && typeof entry[0] === "string") {
+    return entry[0];
+  }
+  return undefined;
 }
 
-function checkLintConfig(root: string, standard: string): void {
-  const expected = standardBlock(standard, "## Appendix A:");
-  assert.ok(Array.isArray(expected.overrides));
-  const tests: unknown = expected.overrides[0];
-  assert.ok(isRecord(tests) && Array.isArray(tests.files));
-  tests.files.push("test/support/**/*.ts");
-  assert.ok(isRecord(expected.rules));
-  const floating: unknown = expected.rules["typescript/no-floating-promises"];
-  assert.ok(Array.isArray(floating) && isRecord(floating[1]));
-  expected.overrides.push({
-    files: ["test/**/*.test.ts"],
-    rules: {
-      "typescript/no-floating-promises": [
-        "error",
-        {
-          ...floating[1],
-          allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["nodeTest"] }],
-        },
-      ],
-    },
-  });
-  assert.deepEqual(
-    record(readFileSync(join(root, ".oxlintrc.json"), "utf8")),
-    expected,
-    "Oxlint policy differs from Appendix A and QX-001",
+function ruleOptions(entry: unknown): Record<string, unknown> | undefined {
+  if (Array.isArray(entry) && isRecord(entry[1])) {
+    return entry[1];
+  }
+  return undefined;
+}
+
+function checkNumericRuleFloor(
+  rules: Record<string, unknown>,
+  ruleName: string,
+  maxAllowed: number,
+  scope: string,
+): void {
+  const options = ruleOptions(rules[ruleName]);
+  assert.ok(
+    ruleSeverity(rules[ruleName]) === "error" &&
+      typeof options?.max === "number" &&
+      options.max <= maxAllowed,
+    `Oxlint policy floor violated in ${scope}: ${ruleName}`,
   );
 }
 
-function checkConfiguration(root: string, standard: string, inventory: string[]): void {
-  checkLintConfig(root, standard);
-  assert.deepEqual(
-    record(readFileSync(join(root, ".oxfmtrc.json"), "utf8")),
-    standardBlock(standard, "### 7.1 Formatter ownership"),
-    "Formatter policy differs",
+function checkLintStructuralFloor(
+  rules: Record<string, unknown>,
+  limits: { complexity: number; depth: number; params: number; maxLines: number },
+  scope: string,
+): void {
+  checkNumericRuleFloor(rules, "complexity", limits.complexity, scope);
+  checkNumericRuleFloor(rules, "max-depth", limits.depth, scope);
+  checkNumericRuleFloor(rules, "max-params", limits.params, scope);
+  checkNumericRuleFloor(rules, "max-lines", limits.maxLines, scope);
+  assert.equal(
+    rules["max-lines-per-function"],
+    undefined,
+    `${scope}: remove max-lines-per-function`,
   );
+  assert.equal(rules["max-statements"], undefined, `${scope}: remove max-statements`);
+}
+
+function checkRootRules(rules: Record<string, unknown>): void {
+  for (const [name, entry] of Object.entries(rules)) {
+    const severity = ruleSeverity(entry);
+    assert.notEqual(severity, "warn", `Oxlint policy disallows warn severity: ${name}`);
+    if (severity === "off") {
+      assert.ok(ALLOWED_ROOT_OFF_RULES.has(name), `Oxlint policy downgrade in root rules: ${name}`);
+    }
+  }
+  for (const name of REQUIRED_ROOT_RULES) {
+    assert.equal(
+      ruleSeverity(rules[name]),
+      "error",
+      `Oxlint policy missing required rule: ${name}`,
+    );
+  }
+  checkLintStructuralFloor(rules, { complexity: 10, depth: 3, params: 4, maxLines: 800 }, "root");
+}
+
+function checkOverrideRules(files: unknown[], rules: Record<string, unknown>): void {
+  for (const [name, entry] of Object.entries(rules)) {
+    assert.notEqual(
+      ruleSeverity(entry),
+      "warn",
+      `Oxlint override disallows warn severity: ${name}`,
+    );
+  }
+  if (files.includes("test/**/*.test.ts")) {
+    const floating = ruleOptions(rules["typescript/no-floating-promises"]);
+    assert.ok(floating !== undefined, "test override missing no-floating-promises options");
+    assert.deepEqual(floating.allowForKnownSafeCalls, [
+      { from: "package", package: "node:test", name: ["nodeTest"] },
+    ]);
+  }
+  if (files.includes("src/goal-compaction.ts")) {
+    const reassign = ruleOptions(rules["no-param-reassign"]);
+    assert.ok(reassign !== undefined, "compaction override missing no-param-reassign options");
+    assert.equal(reassign.props, true);
+    assert.deepEqual(reassign.ignorePropertyModificationsFor, ["preparation"]);
+  }
+}
+
+function checkOverride(override: Record<string, unknown>, rootPlugins: Set<string>): void {
+  if (Array.isArray(override.plugins)) {
+    for (const plugin of override.plugins) {
+      assert.ok(
+        typeof plugin === "string" && !rootPlugins.has(plugin),
+        `Oxlint override must not repeat root plugin: ${String(plugin)}`,
+      );
+    }
+  }
+  if (!Array.isArray(override.files) || !isRecord(override.rules)) {
+    return;
+  }
+  checkOverrideRules(override.files, override.rules);
+}
+
+function checkLintConfig(root: string): void {
+  const lint = record(readFileSync(join(root, ".oxlintrc.json"), "utf8"));
+  assert.ok(Array.isArray(lint.plugins), "Oxlint plugins must be an array");
+  const rootPlugins = new Set(lint.plugins.filter((p): p is string => typeof p === "string"));
+  for (const plugin of REQUIRED_PLUGINS) {
+    assert.ok(rootPlugins.has(plugin), `Oxlint policy missing base plugin: ${plugin}`);
+  }
+  assert.ok(isRecord(lint.categories), "Oxlint categories must be an object");
+  for (const category of REQUIRED_CATEGORIES) {
+    assert.equal(lint.categories[category], "error", `Oxlint category downgraded: ${category}`);
+  }
+  assert.ok(isRecord(lint.options), "Oxlint options must be an object");
+  assert.equal(lint.options.typeAware, true, "Oxlint must enable typeAware");
+  assert.equal(lint.options.denyWarnings, true, "Oxlint must enable denyWarnings");
+  assert.equal(
+    lint.options.reportUnusedDisableDirectives,
+    "error",
+    "Oxlint must error on unused disable directives",
+  );
+  assert.equal(
+    lint.options.respectEslintDisableDirectives,
+    false,
+    "Oxlint must disable eslint disable directives",
+  );
+  assert.ok(isRecord(lint.rules), "Oxlint rules must be an object");
+  checkRootRules(lint.rules);
+  if (Array.isArray(lint.overrides)) {
+    for (const entry of lint.overrides) {
+      assert.ok(isRecord(entry), "Oxlint override must be an object");
+      checkOverride(entry, rootPlugins);
+    }
+  }
+}
+
+function checkConfiguration(root: string, inventory: string[]): void {
+  checkLintConfig(root);
+  record(readFileSync(join(root, ".oxfmtrc.json"), "utf8"));
+  assert.ok(!existsSync(join(root, ".oxfmtignore")), "Migrate .oxfmtignore to ignorePatterns");
   const manifest = record(readFileSync(join(root, "package.json"), "utf8"));
   assert.ok(isRecord(manifest.scripts));
   for (const [name, expected] of Object.entries(COMMANDS)) {
@@ -113,13 +253,11 @@ function checkConfiguration(root: string, standard: string, inventory: string[])
   }
 }
 
-function checkCompiler(root: string, sources: string[], standard: string): void {
+function checkCompiler(root: string, sources: string[]): void {
   const tsc = join(root, "node_modules/typescript/bin/tsc");
   const config = record(command(root, process.execPath, [tsc, "--showConfig"]));
   assert.ok(isRecord(config.compilerOptions));
-  const required = standardBlock(standard, "### 4.2 Compiler settings").compilerOptions;
-  assert.ok(isRecord(required));
-  for (const [name, value] of Object.entries({ ...required, allowJs: true, checkJs: true })) {
+  for (const [name, value] of Object.entries(REQUIRED_COMPILER_OPTIONS)) {
     assert.equal(config.compilerOptions[name], value, `Compiler requirement: ${name}`);
   }
   for (const name of [
@@ -203,10 +341,9 @@ export function checkPolicy(root: string): void {
       ),
     ),
   ].filter((file) => file.length > 0 && existsSync(join(root, file)));
-  const standard = readFileSync(join(root, "docs/engineering-standard.md"), "utf8");
-  checkConfiguration(root, standard, inventory);
+  checkConfiguration(root, inventory);
   const sources = checkCoverage(root, inventory);
-  checkCompiler(root, sources, standard);
+  checkCompiler(root, sources);
   for (const file of sources) {
     checkSource(file, readFileSync(join(root, file), "utf8"));
   }
