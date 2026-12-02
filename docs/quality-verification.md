@@ -12,7 +12,7 @@ Appendix B adoption record for `fitchmultz/pi-codex-goal`.
 - **Source profiles:** `src/`, `extensions/`, and `scripts/` are production; `test/` contains tests (`test/*.test.ts`, `test/quality/policy.test.ts`, `test/quality/native.test.ts`) and test-only support (`test/support/**`)
 - **Acceptance command:** `npm run check` (`npm run format:check`, `npm run lint`, `npm run typecheck`, `npm run policy:check`, `npm test`, `npm run test:quality`, `npm run pack:check` — run independently, failing if any gate fails); `npm run check:compat` and `prepublishOnly` invoke `npm run check`
 - **Formatter and generator ownership:** Oxfmt owns all supported maintained formats (`sortPackageJson: true`, `sortImports: false`); `.gitattributes` enforces LF checkouts; Python PTY probes (`scripts/*.py`) keep Python checks; there are no emitted build outputs or generated implementation files
-- **Verification evidence:** Verified on branch `chore/oxlint-oxfmt-v5-8` (PR [#147](https://github.com/fitchmultz/pi-codex-goal/pull/147)) via `oxlint --print-config`, `oxlint --debug=files .`, `tsrs --noEmit`, `npm run check`, `npm run check:compat`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:quality`, and `npm run pack:check`, plus hosted `Pi compatibility` CI
+- **Verification evidence:** Locally verified on branch `chore/oxlint-oxfmt-v5-8` via `oxlint --print-config`, `oxlint --debug=files .`, `tsrs --noEmit`, `npm run check`, `npm run check:compat`, `npm run format:check`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:quality`, and `npm run pack:check`; hosted `Pi compatibility` CI runs on the adoption PR
 
 ## Mappings and policy safeguards
 
