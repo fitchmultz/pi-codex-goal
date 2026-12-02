@@ -233,9 +233,14 @@ nodeTest(
 
     for (const source of [
       "// @ts-ignore\nexport const value = 1;\n",
+      "// @ts-ignore_suffix\nexport const value = 1;\n",
+      "// @ts-ignore-foo\nexport const value = 1;\n",
+      "// @ts-ignorefoo\nexport const value = 1;\n",
       "// @ts-nocheck\nexport const value = 1;\n",
+      "// @ts-nocheck_suffix\nexport const value = 1;\n",
       "/// @ts-nocheck\nexport const value = 1;\n",
       "// @ts-expect-error unsupported implementation escape\nexport const value = 1;\n",
+      "// @ts-expect-error_suffix\nexport const value = 1;\n",
       "/* @ts-ignore */\nexport const value = 1;\n",
       "/*\n * @ts-ignore\n */\nexport const value = 1;\n",
     ]) {

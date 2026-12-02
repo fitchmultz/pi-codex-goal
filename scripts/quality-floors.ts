@@ -290,7 +290,7 @@ export const REQUIRED_APPENDIX_A_RULES: Record<string, RuleFloor> = {
     allowUnsafeDynamicCyclicDependency: isFalse,
   }),
   "import/no-self-import": ERROR_ONLY,
-  "import/no-duplicates": objectFloor({ preferInline: isTrue }, { considerQueryString: isBoolean }),
+  "import/no-duplicates": objectFloor({ preferInline: isTrue }, { considerQueryString: isFalse }),
   "import/no-mutable-exports": ERROR_ONLY,
   curly: { kind: "positional", values: ["all"] },
   "no-var": ERROR_ONLY,

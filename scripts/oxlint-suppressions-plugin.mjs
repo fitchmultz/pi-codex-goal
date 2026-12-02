@@ -1,7 +1,6 @@
 const SELF_TARGETS = new Set(["repo-policy/no-disables", "repo-policy", "repo-policy/*", "*"]);
 const JS_FILE = /\.[cm]?jsx?$/i;
-const TS_ESCAPE_COMMENT =
-  /(?:^|\r?\n)[\s/*]*@ts-(?:ignore|nocheck|expect-error)(?=$|[^A-Za-z0-9_-])/;
+const TS_ESCAPE_COMMENT = /(?:^|\r?\n)[\s/*]*@ts-(?:ignore|nocheck|expect-error)/;
 
 /**
  * @param {import("@oxlint/plugins").Context} context

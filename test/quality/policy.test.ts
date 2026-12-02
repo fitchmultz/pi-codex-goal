@@ -136,6 +136,19 @@ nodeTest(
       /Oxlint policy required options mismatch in root: typescript\/no-misused-promises/,
     );
 
+    const weakenedDuplicates = cloneLint(originalLint);
+    assert.ok(isRecord(weakenedDuplicates.rules));
+    const duplicates = weakenedDuplicates.rules["import/no-duplicates"];
+    assert.ok(Array.isArray(duplicates) && isRecord(duplicates[1]));
+    duplicates[1].considerQueryString = true;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      weakenedDuplicates,
+      /Oxlint policy required options mismatch in root: import\/no-duplicates/,
+    );
+
     const missingFloorOption = cloneLint(originalLint);
     assert.ok(isRecord(missingFloorOption.rules));
     const missingBoolFloor = missingFloorOption.rules["typescript/strict-boolean-expressions"];
