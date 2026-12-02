@@ -176,6 +176,41 @@ nodeTest(
       /Oxlint category downgraded in override\[\d+\] \(src\/\*\*\/\*\.ts\): correctness/,
     );
 
+    const missingJsPlugin = cloneLint(originalLint);
+    missingJsPlugin.jsPlugins = [];
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      missingJsPlugin,
+      /Oxlint policy missing jsPlugin: \.\/scripts\/oxlint-suppressions-plugin\.mjs/,
+    );
+
+    const disabledSuppressionsRule = cloneLint(originalLint);
+    assert.ok(isRecord(disabledSuppressionsRule.rules));
+    disabledSuppressionsRule.rules["repo-policy/no-disables"] = "off";
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      disabledSuppressionsRule,
+      /Oxlint policy downgrade in root rules: repo-policy\/no-disables/,
+    );
+
+    const overrideDisabledSuppressionsRule = cloneLint(originalLint);
+    assert.ok(Array.isArray(overrideDisabledSuppressionsRule.overrides));
+    overrideDisabledSuppressionsRule.overrides.push({
+      files: ["src/**/*.ts"],
+      rules: { "repo-policy/no-disables": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      overrideDisabledSuppressionsRule,
+      /Oxlint policy requires error severity in override\[\d+\] \(src\/\*\*\/\*\.ts\): repo-policy\/no-disables/,
+    );
+
     writeFileSync(join(directory, "coverage-probe.ts"), "export const covered = true;\n");
     const discovered = run();
     assert.equal(discovered.status, 0, discovered.stdout + discovered.stderr);

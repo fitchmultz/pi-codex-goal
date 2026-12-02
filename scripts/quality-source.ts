@@ -2,24 +2,10 @@ import assert from "node:assert/strict";
 import { dirname, posix } from "node:path";
 import { parseSync, Visitor, type Program } from "oxc-parser";
 
-/** Check actual comments and module boundaries, never string or documentation examples. */
+/** Check module boundaries for maintained sources, never string or documentation examples. */
 export function checkSource(file: string, source: string): void {
   const parsed = parseSync(file, source);
   assert.deepEqual(parsed.errors, [], `${file}: parser errors`);
-  for (const comment of parsed.comments) {
-    const text = comment.value.trim();
-    if (!/^(?:oxlint|eslint|@ts-)/.test(text)) {
-      continue;
-    }
-    const location = `${file}:${source.slice(0, comment.start).split("\n").length}`;
-    if (text === "@ts-check") {
-      continue;
-    }
-    if (/\.test-d\.[cm]?ts$/.test(file) && /^@ts-expect-error\s+.{10,}$/.test(text)) {
-      continue;
-    }
-    assert.fail(`${location}: unauthorized directive`);
-  }
   checkImports(file, parsed.program);
 }
 

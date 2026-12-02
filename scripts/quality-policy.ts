@@ -28,6 +28,8 @@ const COMMANDS = {
 };
 
 const REQUIRED_PLUGINS = ["eslint", "typescript", "unicorn", "oxc", "import", "promise"] as const;
+const SUPPRESSIONS_PLUGIN = "./scripts/oxlint-suppressions-plugin.mjs";
+const SUPPRESSIONS_RULE = "repo-policy/no-disables";
 const REQUIRED_CATEGORIES = ["correctness", "suspicious", "perf"] as const;
 const STRUCTURAL_RULE_NAMES = new Set(["complexity", "max-depth", "max-params", "max-lines"]);
 const FORBIDDEN_STRUCTURAL_RULES = new Set(["max-lines-per-function", "max-statements"]);
@@ -445,6 +447,7 @@ function checkRootRules(rules: Record<string, unknown>): void {
   for (const [name, expected] of Object.entries(REQUIRED_APPENDIX_A_RULES)) {
     checkRequiredRule(name, rules[name], expected, "root");
   }
+  checkRequiredRule(SUPPRESSIONS_RULE, rules[SUPPRESSIONS_RULE], "error", "root");
   for (const name of STRUCTURAL_RULE_NAMES) {
     checkStructuralEntry(name, rules[name], PRODUCTION_LIMITS, "root");
   }
@@ -573,6 +576,10 @@ function checkOverrideRule(name: string, entry: unknown, profile: OverrideProfil
   if (checkReviewedOverrideRule(name, entry, profile)) {
     return;
   }
+  if (name === SUPPRESSIONS_RULE) {
+    checkRequiredRule(name, entry, "error", profile.scope);
+    return;
+  }
   if (Object.hasOwn(REQUIRED_APPENDIX_A_RULES, name)) {
     checkRequiredRule(name, entry, REQUIRED_APPENDIX_A_RULES[name], profile.scope);
     return;
@@ -605,6 +612,11 @@ function checkOverride(
     `Oxlint override[${index}] must specify non-empty string files`,
   );
   const profile = overrideProfile(override.files, index);
+  assert.equal(
+    override.jsPlugins,
+    undefined,
+    `Oxlint ${profile.scope} must not reconfigure jsPlugins`,
+  );
   if (override.categories !== undefined) {
     assert.ok(
       isPlainObject(override.categories),
@@ -627,6 +639,10 @@ function checkLintConfig(root: string): void {
   for (const plugin of REQUIRED_PLUGINS) {
     assert.ok(rootPlugins.has(plugin), `Oxlint policy missing base plugin: ${plugin}`);
   }
+  assert.ok(
+    Array.isArray(lint.jsPlugins) && lint.jsPlugins.includes(SUPPRESSIONS_PLUGIN),
+    `Oxlint policy missing jsPlugin: ${SUPPRESSIONS_PLUGIN}`,
+  );
   assert.ok(isPlainObject(lint.categories), "Oxlint categories must be an object");
   for (const category of REQUIRED_CATEGORIES) {
     assert.equal(lint.categories[category], "error", `Oxlint category downgraded: ${category}`);

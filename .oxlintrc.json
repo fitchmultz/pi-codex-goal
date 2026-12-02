@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
+  "jsPlugins": ["./scripts/oxlint-suppressions-plugin.mjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -18,6 +19,7 @@
     "respectEslintDisableDirectives": false
   },
   "rules": {
+    "repo-policy/no-disables": "error",
     "array-callback-return": "error",
     "typescript/no-explicit-any": [
       "error",

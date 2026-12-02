@@ -14,6 +14,11 @@ function project(t: TestContext): string {
     rmSync(directory, { recursive: true, force: true });
   });
   symlinkSync(join(root, "node_modules"), join(directory, "node_modules"), "junction");
+  mkdirSync(join(directory, "scripts"), { recursive: true });
+  copyFileSync(
+    join(root, "scripts/oxlint-suppressions-plugin.mjs"),
+    join(directory, "scripts/oxlint-suppressions-plugin.mjs"),
+  );
   copyFileSync(join(root, ".oxlintrc.json"), join(directory, ".oxlintrc.json"));
   copyFileSync(join(root, ".gitignore"), join(directory, ".gitignore"));
   writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module" }));
@@ -63,7 +68,7 @@ nodeTest(
       mkdirSync(dirname(join(directory, file)), { recursive: true });
       writeFileSync(join(directory, file), source);
     }
-    assertSelection(directory, Object.keys(sources));
+    assertSelection(directory, ["scripts/oxlint-suppressions-plugin.mjs", ...Object.keys(sources)]);
     const compiler = spawnSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc")], {
       cwd: directory,
       encoding: "utf8",
@@ -95,5 +100,121 @@ nodeTest(
       "test/unrelated.test.ts",
       "test/wrong-origin.test.ts",
     ]);
+  },
+);
+
+function lintSingleFile(
+  directory: string,
+  file: string,
+  source: string,
+): { status: number | null; output: string } {
+  const fullPath = join(directory, file);
+  mkdirSync(dirname(fullPath), { recursive: true });
+  writeFileSync(fullPath, source);
+  const result = spawnSync(
+    process.execPath,
+    [join(root, "node_modules/oxlint/bin/oxlint"), "--deny-warnings", file],
+    { cwd: directory, encoding: "utf8" },
+  );
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+nodeTest(
+  "native suppressions JS plugin rejects all inline lint directives and prevents self-suppression",
+  (t) => {
+    const directory = project(t);
+    const valid = lintSingleFile(
+      directory,
+      "src/valid.ts",
+      'export const example: string = "// oxlint-disable-next-line max-params -- QX-003: example";\n',
+    );
+    assert.equal(valid.status, 0, valid.output);
+
+    const reportedCases = [
+      "// eslint-disable-next-line no-debugger\nexport const value = 1;\n",
+      "// oxlint-disable-next-line max-params -- QX-003: copied\nexport const value = 1;\n",
+      "// oxlint-disable no-debugger\nexport const value = 1;\n",
+      "// oxlint-enable no-debugger\nexport const value = 1;\n",
+      "/* oxlint-disable-line no-debugger */ export const value = 1;\n",
+    ];
+    for (const source of reportedCases) {
+      const result = lintSingleFile(directory, "src/reported.ts", source);
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, /repo-policy\(no-disables\)/);
+      assert.match(result.output, /Inline lint directives are forbidden in this repository/);
+    }
+
+    const thrownCases: readonly [string, RegExp][] = [
+      ["// oxlint-disable\nexport const value = 1;\n", /Blanket or self-targeted lint directive/],
+      ["// eslint-disable\nexport const value = 1;\n", /Blanket or self-targeted lint directive/],
+      [
+        "// oxlint-disable-next-line\nexport const value = 1;\n",
+        /Blanket or self-targeted lint directive/,
+      ],
+      [
+        "// oxlint-disable-next-line repo-policy/no-disables\nexport const value = 1;\n",
+        /Blanket or self-targeted lint directive/,
+      ],
+      [
+        "// oxlint-disable-line repo-policy/no-disables\nexport const value = 1;\n",
+        /Blanket or self-targeted lint directive/,
+      ],
+      [
+        "// oxlint-disable-next-line repo-policy\nexport const value = 1;\n",
+        /Blanket or self-targeted lint directive/,
+      ],
+      [
+        "/* oxlint-disable-line no-debugger\n */\nexport const value = 1;\n",
+        /oxlint-disable-line comment should not span multiple lines/,
+      ],
+    ];
+    for (const [source, pattern] of thrownCases) {
+      const result = lintSingleFile(directory, "src/thrown.ts", source);
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, /Error running JS plugin/);
+      assert.match(result.output, pattern);
+    }
+  },
+);
+
+nodeTest(
+  "native typescript/ban-ts-comment enforces compiler escape policy across production and test-d files",
+  (t) => {
+    const directory = project(t);
+    const tsCheck = lintSingleFile(
+      directory,
+      "src/checked.ts",
+      "// @ts-check\nexport const value = 1;\n",
+    );
+    assert.equal(tsCheck.status, 0, tsCheck.output);
+
+    const validTypeTest = lintSingleFile(
+      directory,
+      "test/contract.test-d.ts",
+      "// @ts-expect-error numbers cannot satisfy strings\nexport const value: string = 1;\n",
+    );
+    assert.equal(validTypeTest.status, 0, validTypeTest.output);
+
+    const shortTypeTest = lintSingleFile(
+      directory,
+      "test/short.test-d.ts",
+      "// @ts-expect-error short\nexport const value: string = 1;\n",
+    );
+    assert.equal(shortTypeTest.status, 1, shortTypeTest.output);
+    assert.match(shortTypeTest.output, /typescript\(ban-ts-comment\)/);
+
+    for (const comment of [
+      "@ts-ignore",
+      "@ts-nocheck",
+      "@ts-expect-error unsupported implementation escape",
+    ]) {
+      const result = lintSingleFile(
+        directory,
+        "src/escape.ts",
+        `// ${comment}\nexport const value = 1;\n`,
+      );
+      assert.equal(result.status, 1, result.output);
+      assert.match(result.output, /typescript\(ban-ts-comment\)/);
+    }
   },
 );
