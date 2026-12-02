@@ -3,9 +3,19 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 import { isRecord } from "../src/validation.ts";
 import { CHECKS } from "./check.ts";
+import {
+  ERROR_ONLY,
+  hasOnlyKeys,
+  isPlainObject,
+  matchesObjectFloor,
+  matchesRuleFloor,
+  REQUIRED_APPENDIX_A_RULES,
+  REVIEWED_COMPACTION_NO_PARAM_REASSIGN_FLOOR,
+  REVIEWED_NODE_TEST_FLOATING_PROMISES_FLOOR,
+  type RuleFloor,
+} from "./quality-floors.ts";
 import { checkSource } from "./quality-source.ts";
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
@@ -46,214 +56,6 @@ const ALLOWED_ROOT_OFF_RULES = new Set([
   "no-control-regex",
   "typescript/strict-void-return",
 ]);
-const REQUIRED_APPENDIX_A_RULES: Record<string, unknown> = {
-  "array-callback-return": "error",
-  "typescript/no-explicit-any": ["error", { fixToUnknown: false, ignoreRestArgs: false }],
-  "typescript/no-non-null-assertion": "error",
-  "typescript/no-unsafe-type-assertion": "error",
-  "typescript/no-unnecessary-type-assertion": ["error", { checkLiteralConstAssertions: true }],
-  "typescript/consistent-type-assertions": [
-    "error",
-    {
-      assertionStyle: "as",
-      objectLiteralTypeAssertions: "never",
-      arrayLiteralTypeAssertions: "never",
-    },
-  ],
-  "typescript/no-unsafe-argument": "error",
-  "typescript/no-unsafe-assignment": "error",
-  "typescript/no-unsafe-call": "error",
-  "typescript/no-unsafe-member-access": "error",
-  "typescript/no-unsafe-return": "error",
-  "typescript/no-empty-object-type": "error",
-  "typescript/no-unsafe-function-type": "error",
-  "typescript/no-wrapper-object-types": "error",
-  "typescript/no-invalid-void-type": [
-    "error",
-    { allowAsThisParameter: true, allowInGenericTypeArguments: true },
-  ],
-  "typescript/no-unnecessary-type-parameters": "error",
-  "typescript/no-deprecated": "error",
-  "typescript/no-duplicate-type-constituents": "error",
-  "typescript/no-redundant-type-constituents": "error",
-  "typescript/unbound-method": "error",
-  "typescript/no-misused-spread": "error",
-  "typescript/no-for-in-array": "error",
-  "typescript/require-array-sort-compare": "error",
-  "typescript/ban-ts-comment": [
-    "error",
-    {
-      "ts-check": false,
-      "ts-expect-error": true,
-      "ts-ignore": true,
-      "ts-nocheck": true,
-    },
-  ],
-  "typescript/strict-boolean-expressions": [
-    "error",
-    {
-      allowAny: false,
-      allowNullableBoolean: false,
-      allowNullableEnum: false,
-      allowNullableNumber: false,
-      allowNullableObject: true,
-      allowNullableString: false,
-      allowNumber: false,
-      allowString: false,
-    },
-  ],
-  "typescript/no-unnecessary-condition": [
-    "error",
-    {
-      checkTypePredicates: false,
-      allowConstantLoopConditions: "only-allowed-literals",
-    },
-  ],
-  "typescript/switch-exhaustiveness-check": [
-    "error",
-    { considerDefaultExhaustiveForUnions: false },
-  ],
-  eqeqeq: ["error", "always"],
-  "no-implicit-coercion": "error",
-  "typescript/restrict-plus-operands": [
-    "error",
-    {
-      allowAny: false,
-      allowBoolean: false,
-      allowNullish: false,
-      allowNumberAndString: false,
-      allowRegExp: false,
-      skipCompoundAssignments: false,
-    },
-  ],
-  "typescript/restrict-template-expressions": [
-    "error",
-    {
-      allowAny: false,
-      allowArray: false,
-      allowBoolean: true,
-      allowNever: false,
-      allowNullish: false,
-      allowNumber: true,
-      allowRegExp: false,
-    },
-  ],
-  "typescript/no-base-to-string": ["error", { checkUnknown: false }],
-  "typescript/no-floating-promises": [
-    "error",
-    {
-      checkThenables: true,
-      ignoreIIFE: false,
-      ignoreVoid: false,
-      allowForKnownSafeCalls: [],
-      allowForKnownSafePromises: [],
-    },
-  ],
-  "typescript/no-misused-promises": ["error", { checksConditionals: { flagUnions: "strict" } }],
-  "typescript/await-thenable": "error",
-  "typescript/return-await": ["error", "error-handling-correctness-only"],
-  "typescript/no-confusing-void-expression": [
-    "error",
-    {
-      ignoreArrowShorthand: true,
-      ignoreVoidOperator: false,
-      ignoreVoidReturningFunctions: false,
-    },
-  ],
-  "typescript/no-meaningless-void-operator": "error",
-  "promise/always-return": ["error", { ignoreLastCallback: true, ignoreAssignmentVariable: [] }],
-  "promise/catch-or-return": "error",
-  "no-async-promise-executor": "error",
-  "no-promise-executor-return": "error",
-  "typescript/only-throw-error": [
-    "error",
-    {
-      allowThrowingAny: false,
-      allowThrowingUnknown: false,
-      allowRethrowing: true,
-    },
-  ],
-  "typescript/use-unknown-in-catch-callback-variable": "error",
-  "typescript/prefer-promise-reject-errors": [
-    "error",
-    {
-      allowEmptyReject: false,
-      allowThrowingAny: false,
-      allowThrowingUnknown: true,
-    },
-  ],
-  "no-useless-catch": "error",
-  "no-param-reassign": [
-    "error",
-    {
-      props: true,
-      ignorePropertyModificationsFor: [],
-      ignorePropertyModificationsForRegex: [],
-    },
-  ],
-  "typescript/prefer-readonly": "error",
-  "typescript/explicit-module-boundary-types": "error",
-  "typescript/method-signature-style": ["error", "property"],
-  "typescript/consistent-type-imports": [
-    "error",
-    {
-      prefer: "type-imports",
-      fixStyle: "inline-type-imports",
-      disallowTypeAnnotations: true,
-    },
-  ],
-  "typescript/consistent-type-exports": "error",
-  "typescript/no-import-type-side-effects": "error",
-  "import/no-cycle": [
-    "error",
-    {
-      ignoreTypes: false,
-      ignoreExternal: true,
-      allowUnsafeDynamicCyclicDependency: false,
-    },
-  ],
-  "import/no-self-import": "error",
-  "import/no-duplicates": ["error", { preferInline: true }],
-  "import/no-mutable-exports": "error",
-  curly: ["error", "all"],
-  "no-var": "error",
-  "prefer-const": "error",
-  "no-nested-ternary": "error",
-  "no-return-assign": ["error", "always"],
-  "no-sequences": "error",
-  "no-multi-assign": "error",
-  "no-else-return": "error",
-  "no-eval": "error",
-  "no-implied-eval": "error",
-  "no-new-func": "error",
-  "no-with": "error",
-  "no-debugger": "error",
-  "no-empty": ["error", { allowEmptyCatch: false }],
-  "no-empty-function": "error",
-  "unicorn/no-useless-undefined": [
-    "error",
-    { checkArguments: false, checkArrowFunctionBody: false },
-  ],
-  "unicorn/no-abusive-eslint-disable": "error",
-};
-const REVIEWED_NODE_TEST_FLOATING_PROMISES = [
-  "error",
-  {
-    checkThenables: true,
-    ignoreIIFE: false,
-    ignoreVoid: false,
-    allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["nodeTest"] }],
-    allowForKnownSafePromises: [],
-  },
-];
-const REVIEWED_COMPACTION_NO_PARAM_REASSIGN = [
-  "error",
-  {
-    props: true,
-    ignorePropertyModificationsFor: ["preparation"],
-    ignorePropertyModificationsForRegex: [],
-  },
-];
 const DECLARATION_GLOB = /^(?!.*!)(?!.*\.\.)[^{}]*\.d\.(?:[cm]?ts|\{(?:[cm]?ts)(?:,[cm]?ts)*\})$/;
 const TYPE_TEST_GLOB =
   /^(?!.*!)(?!.*\.\.)[^{}]*\.test-d\.(?:[cm]?ts|\{(?:[cm]?ts)(?:,[cm]?ts)*\})$/;
@@ -327,10 +129,6 @@ function record(text: string): Record<string, unknown> {
   return value;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return isRecord(value) && !Array.isArray(value);
-}
-
 function ruleSeverity(entry: unknown): string | undefined {
   if (typeof entry === "string") {
     return entry;
@@ -346,10 +144,6 @@ function ruleOptions(entry: unknown): Record<string, unknown> | undefined {
     return entry[1];
   }
   return undefined;
-}
-
-function hasOnlyKeys(options: Record<string, unknown>, allowed: readonly string[]): boolean {
-  return Object.keys(options).every((key) => allowed.includes(key));
 }
 
 function structuralLimitFor(ruleName: string, limits: StructuralLimits): number {
@@ -370,14 +164,19 @@ function structuralLimitFor(ruleName: string, limits: StructuralLimits): number 
 function structuralExtraValid(ruleName: string, options: Record<string, unknown>): boolean {
   switch (ruleName) {
     case "complexity":
-      return options.variant === "modified" && hasOnlyKeys(options, ["max", "variant"]);
+      return (
+        (options.variant === "modified" ||
+          options.variant === "classic" ||
+          options.variant === undefined) &&
+        hasOnlyKeys(options, ["max", "variant"])
+      );
     case "max-depth":
     case "max-params":
       return hasOnlyKeys(options, ["max"]);
     case "max-lines":
       return (
-        options.skipBlankLines === true &&
-        options.skipComments === true &&
+        (options.skipBlankLines === undefined || typeof options.skipBlankLines === "boolean") &&
+        (options.skipComments === undefined || typeof options.skipComments === "boolean") &&
         hasOnlyKeys(options, ["max", "skipBlankLines", "skipComments"])
       );
     default:
@@ -419,14 +218,14 @@ function checkStructuralEntry(
   );
 }
 
-function checkRequiredRule(name: string, entry: unknown, expected: unknown, scope: string): void {
+function checkRequiredRule(name: string, entry: unknown, floor: RuleFloor, scope: string): void {
   assert.equal(
     ruleSeverity(entry),
     "error",
     `Oxlint policy requires error severity in ${scope}: ${name}`,
   );
   assert.ok(
-    isDeepStrictEqual(entry, expected),
+    matchesRuleFloor(entry, floor),
     `Oxlint policy required options mismatch in ${scope}: ${name}`,
   );
 }
@@ -444,10 +243,10 @@ function checkRootRules(rules: Record<string, unknown>): void {
       assert.ok(ALLOWED_ROOT_OFF_RULES.has(name), `Oxlint policy downgrade in root rules: ${name}`);
     }
   }
-  for (const [name, expected] of Object.entries(REQUIRED_APPENDIX_A_RULES)) {
-    checkRequiredRule(name, rules[name], expected, "root");
+  for (const [name, floor] of Object.entries(REQUIRED_APPENDIX_A_RULES)) {
+    checkRequiredRule(name, rules[name], floor, "root");
   }
-  checkRequiredRule(SUPPRESSIONS_RULE, rules[SUPPRESSIONS_RULE], "error", "root");
+  checkRequiredRule(SUPPRESSIONS_RULE, rules[SUPPRESSIONS_RULE], ERROR_ONLY, "root");
   for (const name of STRUCTURAL_RULE_NAMES) {
     checkStructuralEntry(name, rules[name], PRODUCTION_LIMITS, "root");
   }
@@ -540,8 +339,8 @@ function checkReviewedOverrideRule(
 ): boolean {
   if (name === "typescript/no-floating-promises" && profile.allowNodeTestFloatingPromises) {
     assert.ok(
-      isDeepStrictEqual(entry, REQUIRED_APPENDIX_A_RULES[name]) ||
-        isDeepStrictEqual(entry, REVIEWED_NODE_TEST_FLOATING_PROMISES),
+      ruleSeverity(entry) === "error" &&
+        matchesObjectFloor(entry, REVIEWED_NODE_TEST_FLOATING_PROMISES_FLOOR),
       `Oxlint policy weakened in ${profile.scope}: ${name}`,
     );
     return true;
@@ -552,8 +351,8 @@ function checkReviewedOverrideRule(
   }
   if (name === "no-param-reassign" && profile.allowCompactionParamReassign) {
     assert.ok(
-      isDeepStrictEqual(entry, REQUIRED_APPENDIX_A_RULES[name]) ||
-        isDeepStrictEqual(entry, REVIEWED_COMPACTION_NO_PARAM_REASSIGN),
+      ruleSeverity(entry) === "error" &&
+        matchesObjectFloor(entry, REVIEWED_COMPACTION_NO_PARAM_REASSIGN_FLOOR),
       `Oxlint policy weakened in ${profile.scope}: ${name}`,
     );
     return true;
@@ -577,11 +376,12 @@ function checkOverrideRule(name: string, entry: unknown, profile: OverrideProfil
     return;
   }
   if (name === SUPPRESSIONS_RULE) {
-    checkRequiredRule(name, entry, "error", profile.scope);
+    checkRequiredRule(name, entry, ERROR_ONLY, profile.scope);
     return;
   }
-  if (Object.hasOwn(REQUIRED_APPENDIX_A_RULES, name)) {
-    checkRequiredRule(name, entry, REQUIRED_APPENDIX_A_RULES[name], profile.scope);
+  const floor = REQUIRED_APPENDIX_A_RULES[name];
+  if (floor !== undefined) {
+    checkRequiredRule(name, entry, floor, profile.scope);
     return;
   }
   if (severity === "off") {

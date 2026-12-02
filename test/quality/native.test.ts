@@ -218,3 +218,31 @@ nodeTest(
     }
   },
 );
+
+nodeTest(
+  "native suppressions JS plugin rejects compiler escape comments in .mjs files while allowing @ts-check",
+  (t) => {
+    const directory = project(t);
+    for (const source of [
+      "// @ts-check\nexport const value = 1;\n",
+      "// Mentions @ts-ignore in prose without creating a directive\nexport const value = 1;\n",
+    ]) {
+      const allowed = lintSingleFile(directory, "scripts/checked.mjs", source);
+      assert.equal(allowed.status, 0, allowed.output);
+    }
+
+    for (const source of [
+      "// @ts-ignore\nexport const value = 1;\n",
+      "// @ts-nocheck\nexport const value = 1;\n",
+      "/// @ts-nocheck\nexport const value = 1;\n",
+      "// @ts-expect-error unsupported implementation escape\nexport const value = 1;\n",
+      "/* @ts-ignore */\nexport const value = 1;\n",
+      "/*\n * @ts-ignore\n */\nexport const value = 1;\n",
+    ]) {
+      const rejected = lintSingleFile(directory, "scripts/escape.mjs", source);
+      assert.equal(rejected.status, 1, rejected.output);
+      assert.match(rejected.output, /repo-policy\(no-disables\)/);
+      assert.match(rejected.output, /TypeScript suppression comments/);
+    }
+  },
+);

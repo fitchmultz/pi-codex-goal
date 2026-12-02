@@ -102,6 +102,53 @@ nodeTest(
       /Oxlint policy required options mismatch in root: typescript\/no-floating-promises/,
     );
 
+    const stricterRootOptions = cloneLint(originalLint);
+    assert.ok(isRecord(stricterRootOptions.rules));
+    const strictBool = stricterRootOptions.rules["typescript/strict-boolean-expressions"];
+    assert.ok(Array.isArray(strictBool) && isRecord(strictBool[1]));
+    strictBool[1].allowNullableObject = false;
+    const strictAny = stricterRootOptions.rules["typescript/no-explicit-any"];
+    assert.ok(Array.isArray(strictAny) && isRecord(strictAny[1]));
+    strictAny[1].fixToUnknown = true;
+    const strictMisused = stricterRootOptions.rules["typescript/no-misused-promises"];
+    assert.ok(Array.isArray(strictMisused) && isRecord(strictMisused[1]));
+    strictMisused[1] = { checksConditionals: { flagUnions: "all" }, checksSpreads: true };
+    stricterRootOptions.rules["typescript/return-await"] = ["error", "always"];
+    stricterRootOptions.rules.complexity = ["error", { max: 8, variant: "modified" }];
+    writeFileSync(lintPath, JSON.stringify(stricterRootOptions));
+    try {
+      const stricterResult = run();
+      assert.equal(stricterResult.status, 0, stricterResult.stdout + stricterResult.stderr);
+    } finally {
+      writeFileSync(lintPath, originalLint);
+    }
+
+    const weakenedSpreads = cloneLint(originalLint);
+    assert.ok(isRecord(weakenedSpreads.rules));
+    const misused = weakenedSpreads.rules["typescript/no-misused-promises"];
+    assert.ok(Array.isArray(misused) && isRecord(misused[1]));
+    misused[1].checksSpreads = false;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      weakenedSpreads,
+      /Oxlint policy required options mismatch in root: typescript\/no-misused-promises/,
+    );
+
+    const missingFloorOption = cloneLint(originalLint);
+    assert.ok(isRecord(missingFloorOption.rules));
+    const missingBoolFloor = missingFloorOption.rules["typescript/strict-boolean-expressions"];
+    assert.ok(Array.isArray(missingBoolFloor) && isRecord(missingBoolFloor[1]));
+    delete missingBoolFloor[1].allowAny;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      missingFloorOption,
+      /Oxlint policy required options mismatch in root: typescript\/strict-boolean-expressions/,
+    );
+
     const prodOverrideDisable = cloneLint(originalLint);
     assert.ok(Array.isArray(prodOverrideDisable.overrides));
     prodOverrideDisable.overrides.push({
