@@ -228,6 +228,7 @@
       }
     ],
     "import/no-mutable-exports": "error",
+    "typescript/no-require-imports": "error",
     "complexity": [
       "error",
       {
@@ -295,6 +296,22 @@
     "unicorn/no-array-reverse": "off"
   },
   "overrides": [
+    {
+      "files": ["**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"],
+      "excludeFiles": ["test/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^(\\.{1,2}/)+test/"
+              }
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": [
         "**/*.test.{js,jsx,ts,tsx,mjs,cjs,mts,cts}",

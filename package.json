@@ -50,7 +50,6 @@
     "@earendil-works/pi-tui": "1.7.0",
     "@oxlint/plugins": "1.96.0",
     "@types/node": "24.19.1",
-    "oxc-parser": "0.157.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "tsrs": "7.1.0-beta.tsrs8",
