@@ -2,7 +2,24 @@
 
 ## Unreleased
 
+## 0.7.12 - 2026-12-02
+
+<!-- npm-release:unreleased:start -->
+
 - Require Pi 1.7.0 or later (PEA-240).
+
+<!-- npm-release:unreleased:end -->
+
+- chore: enforce 2-day npm min-release-age cooldown (#143) ([00adb14](https://github.com/fitchmultz/pi-codex-goal/commit/00adb14a39009356300024cae94813f3a6009b8d))
+
+### What's Changed
+
+- chore: enforce 2-day npm min-release-age cooldown by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/143
+- chore: raise Pi floor to 1.6.1 (PEA-238) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/144
+- chore: raise Pi floor to 1.7.0 (PEA-240) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/145
+- chore(quality): adopt Strict Oxlint and Oxfmt Engineering Standard v5.8 by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/147
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.11...v0.7.12
 
 ## 0.7.11 - 2026-11-21
 
