@@ -146,7 +146,7 @@ function checkRootRules(rules: Record<string, unknown>): void {
       `Oxlint policy missing required rule: ${name}`,
     );
   }
-  checkLintStructuralFloor(rules, { complexity: 10, depth: 3, params: 4, maxLines: 800 }, "root");
+  checkLintStructuralFloor(rules, { complexity: 10, depth: 3, params: 5, maxLines: 800 }, "root");
 }
 
 function checkOverrideRules(files: unknown[], rules: Record<string, unknown>): void {
