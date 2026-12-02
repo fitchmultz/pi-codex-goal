@@ -2,18 +2,20 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { test as nodeTest, type TestContext } from "node:test";
 
 const root = resolve(import.meta.dirname, "..");
 const oxlintBin = join(root, "node_modules/oxlint/bin/oxlint");
 
 function createLintProject(t: TestContext): string {
-  const directory = mkdtempSync(join(tmpdir(), "goal-boundary-"));
+  const scratch = mkdtempSync(join(tmpdir(), "goal-boundary-"));
+  const directory = join(scratch, "repo");
   t.after(() => {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(scratch, { recursive: true, force: true });
   });
-  symlinkSync(join(root, "node_modules"), join(directory, "node_modules"), "junction");
+  mkdirSync(directory, { recursive: true });
+  symlinkSync(join(root, "node_modules"), join(scratch, "node_modules"), "junction");
   mkdirSync(join(directory, "scripts"), { recursive: true });
   mkdirSync(join(directory, "src"), { recursive: true });
   mkdirSync(join(directory, "test/support"), { recursive: true });
@@ -43,17 +45,19 @@ function lintFile(
   directory: string,
   file: string,
   source?: string,
+  cwd = directory,
 ): { status: number | null; output: string } {
   const target = join(directory, file);
   if (source !== undefined) {
     mkdirSync(dirname(target), { recursive: true });
     writeFileSync(target, source);
   }
-  const result = spawnSync(
-    process.execPath,
-    [oxlintBin, "--deny-warnings", "--format=default", file],
-    { cwd: directory, encoding: "utf8" },
-  );
+  const args = [oxlintBin, "--deny-warnings", "--format=default"];
+  if (cwd !== directory) {
+    args.push("-c", join(directory, ".oxlintrc.json"));
+  }
+  args.push(relative(cwd, target));
+  const result = spawnSync(process.execPath, args, { cwd, encoding: "utf8" });
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
@@ -158,5 +162,43 @@ nodeTest(
       const allowed = lintFile(directory, file, source);
       assert.equal(allowed.status, 0, `${file}: ${allowed.output}`);
     }
+
+    const subdirRestricted = lintFile(
+      directory,
+      "src/consumer.ts",
+      'import { scenario } from "../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
+      join(directory, "src"),
+    );
+    assert.equal(subdirRestricted.status, 1, subdirRestricted.output);
+    assert.match(subdirRestricted.output, /repo-policy\(no-test-imports\)/);
+    rmSync(join(directory, "src/consumer.ts"), { force: true });
+
+    const nestedTestDirRestricted = lintFile(
+      directory,
+      "src/test/consumer.ts",
+      'import { scenario } from "../../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
+      join(directory, "src"),
+    );
+    assert.equal(nestedTestDirRestricted.status, 1, nestedTestDirRestricted.output);
+    assert.match(nestedTestDirRestricted.output, /repo-policy\(no-test-imports\)/);
+    rmSync(join(directory, "src/test/consumer.ts"), { force: true });
+
+    const parentCwdRestricted = lintFile(
+      directory,
+      "src/consumer.ts",
+      'import { scenario } from "../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
+      dirname(directory),
+    );
+    assert.equal(parentCwdRestricted.status, 1, parentCwdRestricted.output);
+    assert.match(parentCwdRestricted.output, /repo-policy\(no-test-imports\)/);
+    rmSync(join(directory, "src/consumer.ts"), { force: true });
+
+    const subdirAllowed = lintFile(
+      directory,
+      "src/nested-valid.ts",
+      'import { nested } from "./test/fixture.ts";\nexport const value: number = nested;\n',
+      join(directory, "src"),
+    );
+    assert.equal(subdirAllowed.status, 0, subdirAllowed.output);
   },
 );
