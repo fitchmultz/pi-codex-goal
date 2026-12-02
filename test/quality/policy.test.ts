@@ -17,8 +17,31 @@ import { isRecord } from "../../src/validation.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 
+function cloneLint(originalLint: string): Record<string, unknown> {
+  const lint: unknown = JSON.parse(originalLint);
+  assert.ok(isRecord(lint));
+  return lint;
+}
+
+function assertLintFails(
+  run: () => { status: number | null; stdout: string; stderr: string },
+  lintPath: string,
+  originalLint: string,
+  mutated: Record<string, unknown>,
+  expectedError: RegExp,
+): void {
+  writeFileSync(lintPath, JSON.stringify(mutated));
+  try {
+    const result = run();
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, expectedError);
+  } finally {
+    writeFileSync(lintPath, originalLint);
+  }
+}
+
 nodeTest(
-  "the actual policy gate rejects category downgrades and omitted maintained compiler inputs",
+  "the actual policy gate rejects category downgrades, omitted compiler inputs, and strictness relaxations",
   (t) => {
     const scratch = mkdtempSync(join(tmpdir(), "goal-policy-"));
     const directory = join(scratch, "linked");
@@ -54,14 +77,199 @@ nodeTest(
 
     const lintPath = join(directory, ".oxlintrc.json");
     const originalLint = readFileSync(lintPath, "utf8");
-    const lint: unknown = JSON.parse(originalLint);
-    assert.ok(isRecord(lint) && isRecord(lint.rules));
-    lint.rules["use-isnan"] = "off";
-    writeFileSync(lintPath, JSON.stringify(lint));
-    const weakened = run();
-    assert.equal(weakened.status, 1, weakened.stdout + weakened.stderr);
-    assert.match(weakened.stderr, /Oxlint policy differs from Appendix A/);
-    writeFileSync(lintPath, originalLint);
+
+    const categoryDowngrade = cloneLint(originalLint);
+    assert.ok(isRecord(categoryDowngrade.rules));
+    categoryDowngrade.rules["use-isnan"] = "off";
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      categoryDowngrade,
+      /Oxlint policy downgrade in root rules: use-isnan/,
+    );
+
+    const weakenedRootOption = cloneLint(originalLint);
+    assert.ok(isRecord(weakenedRootOption.rules));
+    const rootFloating = weakenedRootOption.rules["typescript/no-floating-promises"];
+    assert.ok(Array.isArray(rootFloating) && isRecord(rootFloating[1]));
+    rootFloating[1].ignoreVoid = true;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      weakenedRootOption,
+      /Oxlint policy required options mismatch in root: typescript\/no-floating-promises/,
+    );
+
+    const stricterRootOptions = cloneLint(originalLint);
+    assert.ok(isRecord(stricterRootOptions.rules));
+    const strictBool = stricterRootOptions.rules["typescript/strict-boolean-expressions"];
+    assert.ok(Array.isArray(strictBool) && isRecord(strictBool[1]));
+    strictBool[1].allowNullableObject = false;
+    const strictAny = stricterRootOptions.rules["typescript/no-explicit-any"];
+    assert.ok(Array.isArray(strictAny) && isRecord(strictAny[1]));
+    strictAny[1].fixToUnknown = true;
+    const strictMisused = stricterRootOptions.rules["typescript/no-misused-promises"];
+    assert.ok(Array.isArray(strictMisused) && isRecord(strictMisused[1]));
+    strictMisused[1] = { checksConditionals: { flagUnions: "all" }, checksSpreads: true };
+    stricterRootOptions.rules["typescript/return-await"] = ["error", "always"];
+    stricterRootOptions.rules.complexity = ["error", { max: 8, variant: "modified" }];
+    writeFileSync(lintPath, JSON.stringify(stricterRootOptions));
+    try {
+      const stricterResult = run();
+      assert.equal(stricterResult.status, 0, stricterResult.stdout + stricterResult.stderr);
+    } finally {
+      writeFileSync(lintPath, originalLint);
+    }
+
+    const weakenedSpreads = cloneLint(originalLint);
+    assert.ok(isRecord(weakenedSpreads.rules));
+    const misused = weakenedSpreads.rules["typescript/no-misused-promises"];
+    assert.ok(Array.isArray(misused) && isRecord(misused[1]));
+    misused[1].checksSpreads = false;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      weakenedSpreads,
+      /Oxlint policy required options mismatch in root: typescript\/no-misused-promises/,
+    );
+
+    const weakenedDuplicates = cloneLint(originalLint);
+    assert.ok(isRecord(weakenedDuplicates.rules));
+    const duplicates = weakenedDuplicates.rules["import/no-duplicates"];
+    assert.ok(Array.isArray(duplicates) && isRecord(duplicates[1]));
+    duplicates[1].considerQueryString = true;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      weakenedDuplicates,
+      /Oxlint policy required options mismatch in root: import\/no-duplicates/,
+    );
+
+    const missingFloorOption = cloneLint(originalLint);
+    assert.ok(isRecord(missingFloorOption.rules));
+    const missingBoolFloor = missingFloorOption.rules["typescript/strict-boolean-expressions"];
+    assert.ok(Array.isArray(missingBoolFloor) && isRecord(missingBoolFloor[1]));
+    delete missingBoolFloor[1].allowAny;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      missingFloorOption,
+      /Oxlint policy required options mismatch in root: typescript\/strict-boolean-expressions/,
+    );
+
+    const prodOverrideDisable = cloneLint(originalLint);
+    assert.ok(Array.isArray(prodOverrideDisable.overrides));
+    prodOverrideDisable.overrides.push({
+      files: ["src/**/*.ts"],
+      rules: { "typescript/no-explicit-any": "off", "max-lines": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      prodOverrideDisable,
+      /Oxlint policy requires error severity in override\[\d+\] \(src\/\*\*\/\*\.ts\): typescript\/no-explicit-any/,
+    );
+
+    const prodOverrideMaxLines = cloneLint(originalLint);
+    assert.ok(Array.isArray(prodOverrideMaxLines.overrides));
+    prodOverrideMaxLines.overrides.push({
+      files: ["src/**/*.ts"],
+      rules: { "max-lines": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      prodOverrideMaxLines,
+      /Oxlint policy floor violated in override\[\d+\] \(src\/\*\*\/\*\.ts\): max-lines/,
+    );
+
+    const weakenedTestOverride = cloneLint(originalLint);
+    assert.ok(Array.isArray(weakenedTestOverride.overrides));
+    const testOverride = weakenedTestOverride.overrides.find(
+      (entry): entry is Record<string, unknown> =>
+        isRecord(entry) && Array.isArray(entry.files) && entry.files.includes("test/**/*.test.ts"),
+    );
+    assert.ok(testOverride !== undefined && isRecord(testOverride.rules));
+    const testFloating = testOverride.rules["typescript/no-floating-promises"];
+    assert.ok(Array.isArray(testFloating) && isRecord(testFloating[1]));
+    testFloating[1].ignoreVoid = true;
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      weakenedTestOverride,
+      /Oxlint policy weakened in override\[\d+\] \(test\/\*\*\/\*\.test\.ts\): typescript\/no-floating-promises/,
+    );
+
+    const testOverrideDisable = cloneLint(originalLint);
+    assert.ok(Array.isArray(testOverrideDisable.overrides));
+    testOverrideDisable.overrides.push({
+      files: ["test/**/*.test.ts"],
+      rules: { "typescript/no-explicit-any": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      testOverrideDisable,
+      /Oxlint policy requires error severity in override\[\d+\] \(test\/\*\*\/\*\.test\.ts\): typescript\/no-explicit-any/,
+    );
+
+    const overrideCategoryDowngrade = cloneLint(originalLint);
+    assert.ok(Array.isArray(overrideCategoryDowngrade.overrides));
+    overrideCategoryDowngrade.overrides.push({
+      files: ["src/**/*.ts"],
+      categories: { correctness: "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      overrideCategoryDowngrade,
+      /Oxlint category downgraded in override\[\d+\] \(src\/\*\*\/\*\.ts\): correctness/,
+    );
+
+    const missingJsPlugin = cloneLint(originalLint);
+    missingJsPlugin.jsPlugins = [];
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      missingJsPlugin,
+      /Oxlint policy missing jsPlugin: \.\/scripts\/oxlint-suppressions-plugin\.mjs/,
+    );
+
+    const disabledSuppressionsRule = cloneLint(originalLint);
+    assert.ok(isRecord(disabledSuppressionsRule.rules));
+    disabledSuppressionsRule.rules["repo-policy/no-disables"] = "off";
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      disabledSuppressionsRule,
+      /Oxlint policy downgrade in root rules: repo-policy\/no-disables/,
+    );
+
+    const overrideDisabledSuppressionsRule = cloneLint(originalLint);
+    assert.ok(Array.isArray(overrideDisabledSuppressionsRule.overrides));
+    overrideDisabledSuppressionsRule.overrides.push({
+      files: ["src/**/*.ts"],
+      rules: { "repo-policy/no-disables": "off" },
+    });
+    assertLintFails(
+      run,
+      lintPath,
+      originalLint,
+      overrideDisabledSuppressionsRule,
+      /Oxlint policy requires error severity in override\[\d+\] \(src\/\*\*\/\*\.ts\): repo-policy\/no-disables/,
+    );
 
     writeFileSync(join(directory, "coverage-probe.ts"), "export const covered = true;\n");
     const discovered = run();

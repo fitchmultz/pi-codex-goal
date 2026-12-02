@@ -124,7 +124,6 @@ export function registerGoalTools(pi: ExtensionAPI, host: ToolHost): void {
     promptGuidelines: TOOL_PROMPT_GUIDELINES,
     parameters: createGoalParams(policy),
     executionMode: "sequential",
-    // oxlint-disable-next-line max-params -- QX-003: Pi passes the tool context as argument five.
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const current = host.getGoal();
       const tokenBudget = toolTokenBudget(params.token_budget, policy);
@@ -151,7 +150,6 @@ export function registerGoalTools(pi: ExtensionAPI, host: ToolHost): void {
     promptGuidelines: TOOL_PROMPT_GUIDELINES,
     parameters: UpdateGoalParams,
     executionMode: "sequential",
-    // oxlint-disable-next-line max-params -- QX-003: Pi passes the tool context as argument five.
     async execute(toolCallId, params, _signal, _onUpdate, ctx) {
       if (
         params.status !== "complete" &&

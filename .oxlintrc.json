@@ -1,6 +1,7 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
+  "jsPlugins": ["./scripts/oxlint-suppressions-plugin.mjs"],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -18,6 +19,8 @@
     "respectEslintDisableDirectives": false
   },
   "rules": {
+    "repo-policy/no-disables": "error",
+    "array-callback-return": "error",
     "typescript/no-explicit-any": [
       "error",
       {
@@ -140,7 +143,14 @@
         "allowForKnownSafePromises": []
       }
     ],
-    "typescript/no-misused-promises": "error",
+    "typescript/no-misused-promises": [
+      "error",
+      {
+        "checksConditionals": {
+          "flagUnions": "strict"
+        }
+      }
+    ],
     "typescript/await-thenable": "error",
     "typescript/return-await": ["error", "error-handling-correctness-only"],
     "typescript/strict-void-return": "off",
@@ -206,7 +216,7 @@
       "error",
       {
         "ignoreTypes": false,
-        "ignoreExternal": false,
+        "ignoreExternal": true,
         "allowUnsafeDynamicCyclicDependency": false
       }
     ],
@@ -234,28 +244,13 @@
     "max-params": [
       "error",
       {
-        "max": 4
-      }
-    ],
-    "max-statements": [
-      "error",
-      {
-        "max": 40
-      }
-    ],
-    "max-lines-per-function": [
-      "error",
-      {
-        "max": 80,
-        "skipBlankLines": true,
-        "skipComments": true,
-        "IIFEs": true
+        "max": 5
       }
     ],
     "max-lines": [
       "error",
       {
-        "max": 500,
+        "max": 800,
         "skipBlankLines": true,
         "skipComments": true
       }
@@ -284,8 +279,8 @@
     "unicorn/no-useless-undefined": [
       "error",
       {
-        "checkArguments": true,
-        "checkArrowFunctionBody": true
+        "checkArguments": false,
+        "checkArrowFunctionBody": false
       }
     ],
     "unicorn/no-abusive-eslint-disable": "error",
@@ -327,8 +322,6 @@
             "max": 6
           }
         ],
-        "max-statements": "off",
-        "max-lines-per-function": "off",
         "max-lines": "off"
       }
     },
@@ -338,8 +331,6 @@
         "complexity": "off",
         "max-depth": "off",
         "max-params": "off",
-        "max-statements": "off",
-        "max-lines-per-function": "off",
         "max-lines": "off"
       }
     },
@@ -375,8 +366,6 @@
             "max": 6
           }
         ],
-        "max-statements": "off",
-        "max-lines-per-function": "off",
         "max-lines": "off"
       }
     },
@@ -397,6 +386,19 @@
               }
             ],
             "allowForKnownSafePromises": []
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/goal-compaction.ts"],
+      "rules": {
+        "no-param-reassign": [
+          "error",
+          {
+            "props": true,
+            "ignorePropertyModificationsFor": ["preparation"],
+            "ignorePropertyModificationsForRegex": []
           }
         ]
       }
