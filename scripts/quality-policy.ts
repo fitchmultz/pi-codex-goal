@@ -39,10 +39,8 @@ const COMMANDS = {
 const REQUIRED_PLUGINS = ["eslint", "typescript", "unicorn", "oxc", "import", "promise"] as const;
 const SUPPRESSIONS_PLUGIN = "./scripts/oxlint-suppressions-plugin.mjs";
 const SUPPRESSIONS_RULE = "repo-policy/no-disables";
+const TEST_IMPORTS_RULE = "repo-policy/no-test-imports";
 const REQUIRE_IMPORTS_RULE = "typescript/no-require-imports";
-const RESTRICTED_IMPORTS_RULE = "eslint/no-restricted-imports";
-const NON_TEST_SOURCE_GLOB = "**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}";
-const TEST_IMPORT_PATTERN = "^(\\.{1,2}/)+test/";
 const REQUIRED_CATEGORIES = ["correctness", "suspicious", "perf"] as const;
 const STRUCTURAL_RULE_NAMES = new Set(["complexity", "max-depth", "max-params", "max-lines"]);
 const FORBIDDEN_STRUCTURAL_RULES = new Set(["max-lines-per-function", "max-statements"]);
@@ -77,7 +75,6 @@ type StructuralLimits = {
 
 type OverrideProfile = {
   readonly scope: string;
-  readonly isTestOverride: boolean;
   readonly structuralLimits: StructuralLimits;
   readonly allowNodeTestFloatingPromises: boolean;
   readonly allowTypeTestBanTsComment: boolean;
@@ -251,28 +248,11 @@ function checkRootRules(rules: Record<string, unknown>): void {
     checkRequiredRule(name, rules[name], floor, "root");
   }
   checkRequiredRule(SUPPRESSIONS_RULE, rules[SUPPRESSIONS_RULE], ERROR_ONLY, "root");
+  checkRequiredRule(TEST_IMPORTS_RULE, rules[TEST_IMPORTS_RULE], ERROR_ONLY, "root");
   checkRequiredRule(REQUIRE_IMPORTS_RULE, rules[REQUIRE_IMPORTS_RULE], ERROR_ONLY, "root");
   for (const name of STRUCTURAL_RULE_NAMES) {
     checkStructuralEntry(name, rules[name], PRODUCTION_LIMITS, "root");
   }
-}
-
-function matchesRestrictedTestImports(entry: unknown): boolean {
-  if (ruleSeverity(entry) !== "error") {
-    return false;
-  }
-  const options = ruleOptions(entry);
-  return (
-    options !== undefined &&
-    hasOnlyKeys(options, ["patterns", "paths"]) &&
-    Array.isArray(options.patterns) &&
-    options.patterns.some(
-      (pattern) =>
-        isPlainObject(pattern) &&
-        pattern.regex === TEST_IMPORT_PATTERN &&
-        hasOnlyKeys(pattern, ["regex", "message"]),
-    )
-  );
 }
 
 function checkCategories(categories: Record<string, unknown>, scope: string): void {
@@ -322,7 +302,6 @@ function overrideProfile(files: readonly string[], index: number): OverrideProfi
   if (files.every((file) => DECLARATION_GLOB.test(file))) {
     return {
       scope,
-      isTestOverride: false,
       structuralLimits: DECLARATION_LIMITS,
       allowNodeTestFloatingPromises: false,
       allowTypeTestBanTsComment: false,
@@ -332,7 +311,6 @@ function overrideProfile(files: readonly string[], index: number): OverrideProfi
   if (files.every((file) => TYPE_TEST_GLOB.test(file))) {
     return {
       scope,
-      isTestOverride: true,
       structuralLimits: TEST_LIMITS,
       allowNodeTestFloatingPromises: false,
       allowTypeTestBanTsComment: true,
@@ -342,7 +320,6 @@ function overrideProfile(files: readonly string[], index: number): OverrideProfi
   if (files.every((file) => TEST_FILE_GLOB.test(file) || TEST_DIR_GLOB.test(file))) {
     return {
       scope,
-      isTestOverride: true,
       structuralLimits: TEST_LIMITS,
       allowNodeTestFloatingPromises: files.every((file) => TEST_FILE_GLOB.test(file)),
       allowTypeTestBanTsComment: false,
@@ -351,7 +328,6 @@ function overrideProfile(files: readonly string[], index: number): OverrideProfi
   }
   return {
     scope,
-    isTestOverride: false,
     structuralLimits: PRODUCTION_LIMITS,
     allowNodeTestFloatingPromises: false,
     allowTypeTestBanTsComment: false,
@@ -387,28 +363,6 @@ function checkReviewedOverrideRule(
   return false;
 }
 
-function checkBoundaryOverrideRule(
-  name: string,
-  entry: unknown,
-  profile: OverrideProfile,
-): boolean {
-  if (name === REQUIRE_IMPORTS_RULE) {
-    checkRequiredRule(name, entry, ERROR_ONLY, profile.scope);
-    return true;
-  }
-  if (
-    (name === RESTRICTED_IMPORTS_RULE || name === "no-restricted-imports") &&
-    !profile.isTestOverride
-  ) {
-    assert.ok(
-      matchesRestrictedTestImports(entry),
-      `Oxlint policy weakened in ${profile.scope}: ${name}`,
-    );
-    return true;
-  }
-  return false;
-}
-
 function checkOverrideRule(name: string, entry: unknown, profile: OverrideProfile): void {
   assert.ok(!FORBIDDEN_STRUCTURAL_RULES.has(name), `${profile.scope}: remove ${name}`);
   const severity = ruleSeverity(entry);
@@ -424,10 +378,7 @@ function checkOverrideRule(name: string, entry: unknown, profile: OverrideProfil
   if (checkReviewedOverrideRule(name, entry, profile)) {
     return;
   }
-  if (checkBoundaryOverrideRule(name, entry, profile)) {
-    return;
-  }
-  if (name === SUPPRESSIONS_RULE) {
+  if (name === SUPPRESSIONS_RULE || name === TEST_IMPORTS_RULE || name === REQUIRE_IMPORTS_RULE) {
     checkRequiredRule(name, entry, ERROR_ONLY, profile.scope);
     return;
   }
@@ -496,26 +447,6 @@ function checkOverride(
   }
 }
 
-function checkImportBoundaryOverride(overrides: unknown): void {
-  const hasNonTestBoundary =
-    Array.isArray(overrides) &&
-    overrides.some(
-      (entry) =>
-        isPlainObject(entry) &&
-        Array.isArray(entry.files) &&
-        entry.files.includes(NON_TEST_SOURCE_GLOB) &&
-        Array.isArray(entry.excludeFiles) &&
-        entry.excludeFiles.length === 1 &&
-        entry.excludeFiles[0] === "test/**" &&
-        isPlainObject(entry.rules) &&
-        matchesRestrictedTestImports(entry.rules[RESTRICTED_IMPORTS_RULE]),
-    );
-  assert.ok(
-    hasNonTestBoundary,
-    `Oxlint policy missing non-test ${RESTRICTED_IMPORTS_RULE} override excluding test/**`,
-  );
-}
-
 function checkLintConfig(root: string): void {
   const lint = record(readFileSync(join(root, ".oxlintrc.json"), "utf8"));
   assert.ok(Array.isArray(lint.plugins), "Oxlint plugins must be an array");
@@ -554,7 +485,6 @@ function checkLintConfig(root: string): void {
       checkOverride(entry, index, rootPlugins);
     }
   }
-  checkImportBoundaryOverride(lint.overrides);
 }
 
 function checkConfiguration(root: string, inventory: string[]): void {

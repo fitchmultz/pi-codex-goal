@@ -296,71 +296,29 @@ nodeTest(
       /Oxlint policy requires error severity in override\[\d+\] \(test\/\*\*\/\*\.test\.ts\): typescript\/no-require-imports/,
     );
 
-    const missingBoundaryOverride = cloneLint(originalLint);
-    assert.ok(Array.isArray(missingBoundaryOverride.overrides));
-    missingBoundaryOverride.overrides = missingBoundaryOverride.overrides.filter(
-      (entry) =>
-        !(
-          isRecord(entry) &&
-          isRecord(entry.rules) &&
-          "eslint/no-restricted-imports" in entry.rules
-        ),
-    );
+    const disabledTestImportsRule = cloneLint(originalLint);
+    assert.ok(isRecord(disabledTestImportsRule.rules));
+    disabledTestImportsRule.rules["repo-policy/no-test-imports"] = "off";
     assertLintFails(
       run,
       lintPath,
       originalLint,
-      missingBoundaryOverride,
-      /Oxlint policy missing non-test eslint\/no-restricted-imports override excluding test\/\*\*/,
+      disabledTestImportsRule,
+      /Oxlint policy downgrade in root rules: repo-policy\/no-test-imports/,
     );
 
-    const weakenedBoundaryPattern = cloneLint(originalLint);
-    assert.ok(Array.isArray(weakenedBoundaryPattern.overrides));
-    const boundaryOverride = weakenedBoundaryPattern.overrides.find(
-      (entry): entry is Record<string, unknown> =>
-        isRecord(entry) && isRecord(entry.rules) && "eslint/no-restricted-imports" in entry.rules,
-    );
-    assert.ok(boundaryOverride !== undefined && isRecord(boundaryOverride.rules));
-    boundaryOverride.rules["eslint/no-restricted-imports"] = [
-      "error",
-      { patterns: [{ regex: "^\\./only-root-test/" }] },
-    ];
-    assertLintFails(
-      run,
-      lintPath,
-      originalLint,
-      weakenedBoundaryPattern,
-      /Oxlint policy weakened in override\[\d+\]/,
-    );
-
-    const droppedExcludeFiles = cloneLint(originalLint);
-    assert.ok(Array.isArray(droppedExcludeFiles.overrides));
-    const boundaryWithoutExclude = droppedExcludeFiles.overrides.find(
-      (entry): entry is Record<string, unknown> =>
-        isRecord(entry) && isRecord(entry.rules) && "eslint/no-restricted-imports" in entry.rules,
-    );
-    assert.ok(boundaryWithoutExclude !== undefined);
-    delete boundaryWithoutExclude.excludeFiles;
-    assertLintFails(
-      run,
-      lintPath,
-      originalLint,
-      droppedExcludeFiles,
-      /Oxlint policy missing non-test eslint\/no-restricted-imports override excluding test\/\*\*/,
-    );
-
-    const overrideDisabledRestrictedImports = cloneLint(originalLint);
-    assert.ok(Array.isArray(overrideDisabledRestrictedImports.overrides));
-    overrideDisabledRestrictedImports.overrides.push({
+    const overrideDisabledTestImportsRule = cloneLint(originalLint);
+    assert.ok(Array.isArray(overrideDisabledTestImportsRule.overrides));
+    overrideDisabledTestImportsRule.overrides.push({
       files: ["src/**/*.ts"],
-      rules: { "eslint/no-restricted-imports": "off" },
+      rules: { "repo-policy/no-test-imports": "off" },
     });
     assertLintFails(
       run,
       lintPath,
       originalLint,
-      overrideDisabledRestrictedImports,
-      /Oxlint policy weakened in override\[\d+\] \(src\/\*\*\/\*\.ts\): eslint\/no-restricted-imports/,
+      overrideDisabledTestImportsRule,
+      /Oxlint policy requires error severity in override\[\d+\] \(src\/\*\*\/\*\.ts\): repo-policy\/no-test-imports/,
     );
 
     writeFileSync(join(directory, "coverage-probe.ts"), "export const covered = true;\n");

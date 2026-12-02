@@ -26,9 +26,11 @@ function createLintProject(t: TestContext): string {
   writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(
     join(directory, "tsconfig.json"),
-    JSON.stringify({ extends: join(root, "tsconfig.json"), include: ["**/*.ts"] }),
+    JSON.stringify({ extends: join(root, "tsconfig.json"), include: ["**/*.ts", "**/*.mjs"] }),
   );
   writeFileSync(join(directory, "src/types.ts"), "export const ok = 1;\n");
+  mkdirSync(join(directory, "src/test"), { recursive: true });
+  writeFileSync(join(directory, "src/test/fixture.ts"), "export const nested = 2;\n");
   writeFileSync(join(directory, "test/support/scenarios.ts"), "export const scenario = 1;\n");
   writeFileSync(
     join(directory, "test/support/runtime-harness.ts"),
@@ -73,32 +75,42 @@ nodeTest(
       [
         "src/consumer.ts",
         'import { scenario } from "../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
-        /eslint\(no-restricted-imports\)/,
+        /repo-policy\(no-test-imports\)/,
+      ],
+      [
+        "src/consumer.ts",
+        'import { scenario } from "../src/../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
+        /repo-policy\(no-test-imports\)/,
       ],
       [
         "src/consumer.ts",
         'export * from "../test/support/scenarios.ts";\n',
-        /eslint\(no-restricted-imports\)/,
+        /repo-policy\(no-test-imports\)/,
       ],
       [
         "src/consumer.ts",
         'export { createRuntimeHarness } from "../test/support/runtime-harness.ts";\n',
-        /eslint\(no-restricted-imports\)/,
+        /repo-policy\(no-test-imports\)/,
       ],
       [
         "src/consumer.ts",
         'export const loaded: Promise<unknown> = import("../test/support/scenarios.ts");\n',
-        /eslint\(no-restricted-imports\)/,
+        /repo-policy\(no-test-imports\)/,
+      ],
+      [
+        "src/consumer.ts",
+        'export const loaded: Promise<unknown> = import("../src/../test/support/scenarios.ts");\n',
+        /repo-policy\(no-test-imports\)/,
       ],
       [
         "scripts/consumer.ts",
         'import { scenario } from "../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
-        /eslint\(no-restricted-imports\)/,
+        /repo-policy\(no-test-imports\)/,
       ],
       [
         "consumer.ts",
         'import { scenario } from "./test/support/scenarios.ts";\nexport const value: number = scenario;\n',
-        /eslint\(no-restricted-imports\)/,
+        /repo-policy\(no-test-imports\)/,
       ],
       [
         "src/consumer.ts",
@@ -121,6 +133,10 @@ nodeTest(
 
     const allowedCases: readonly [string, string][] = [
       ["src/valid.ts", 'import { ok } from "./types.ts";\nexport const value: number = ok;\n'],
+      [
+        "src/nested-valid.ts",
+        'import { nested } from "./test/fixture.ts";\nexport const value: number = nested;\n',
+      ],
       [
         "test/consumer.test.ts",
         [
