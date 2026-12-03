@@ -31,7 +31,7 @@ command = [str(args.node), str(args.host / "dist/bundle/cli.js"), "--offline", "
            "-e", str(args.source / "extensions/index.ts"), "--model", "goal-proof/offline",
            "--session-dir", str(out / "sessions")]
 env = {"PATH": str(args.node.parent) + ":/usr/bin:/bin", "HOME": str(out / "home"),
-       "PI_CODING_AGENT_DIR": str(out / "agent"), "PI_OFFLINE": "1", "PI_TELEMETRY": "0",
+       "PI_CODING_AGENT_DIR": str(out / "agent"), "PI_OFFLINE": "1",
        "TERM": "xterm-256color", "GOAL_PROOF_TRACE": str(trace), "PI_PACKAGE_DIR": str(args.host)}
 (out / "invocation.json").write_text(json.dumps({"argv": command, "env": env}, indent=2) + "\n")
 pid, fd = pty.fork()
