@@ -46,7 +46,6 @@ env = {
     "TERM": "xterm-256color",
     "PI_CODING_AGENT_DIR": str(out / "agent"),
     "PI_OFFLINE": "1",
-    "PI_TELEMETRY": "0",
     "ZAI_API_KEY": os.environ["ZAI_API_KEY"],
     "NPM_CONFIG_USERCONFIG": str(out / "user.npmrc"),
     "NPM_CONFIG_GLOBALCONFIG": str(out / "global.npmrc"),
