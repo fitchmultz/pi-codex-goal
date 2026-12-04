@@ -4,7 +4,7 @@
 
 ## Local setup
 
-Use Node.js 24 (`.nvmrc`) and the npm version in `packageManager`.
+Use Node.js `>=24.22.3 <25 || >=26.13.1` and the npm version in `packageManager`.
 
 ```sh
 npm ci --ignore-scripts

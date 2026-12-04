@@ -6,7 +6,7 @@ Appendix B adoption record for `fitchmultz/pi-codex-goal`.
 
 - **Repository:** `fitchmultz/pi-codex-goal`
 - **Adopted standard:** [Strict Oxlint and Oxfmt Engineering Standard v5.8](https://fitchhub.com/standards/oxlint-oxfmt/v5.8.md)
-- **Runtimes and package manager:** Node.js `>=24.22.3 <25 || >=26.13.1` (`.nvmrc` Node 24) and `npm@12.2.0` (`packageManager`)
+- **Runtimes and package manager:** Node.js `>=24.22.3 <25 || >=26.13.1` and `npm@12.2.0` (`packageManager`)
 - **Installed toolchain versions:** `oxlint 1.96.0`, `@oxlint/plugins 1.96.0`, `tsrs 7.1.0-beta.tsrs8`, `oxfmt 0.81.0`, `typescript 7.0.2`
 - **Configuration files and compiler project:** `.oxlintrc.json`, `.oxfmtrc.json`, and `tsconfig.json` (covering all maintained `.ts` files; `skipLibCheck: true` applies only to third-party declarations, and adding any `.d.ts` file fails `policy:check` until a dedicated `skipLibCheck: false` declaration project exists)
 - **Source profiles:** `src/`, `extensions/`, and `scripts/` are production; `test/` contains tests (`test/*.test.ts`, `test/quality/policy.test.ts`, `test/quality/native.test.ts`) and test-only support (`test/support/**`)
