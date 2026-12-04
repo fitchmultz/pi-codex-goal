@@ -117,6 +117,7 @@ export function sessionShutdownEvent(
 
 interface HarnessOptions {
   theme?: ExtensionCommandContext["ui"]["theme"];
+  providerLimitAutoResume?: boolean;
   idle?: boolean;
   pendingMessages?: boolean;
   compactBehavior?: "success" | "error" | "unavailable";
@@ -143,7 +144,26 @@ export async function createRuntimeHarness(options: HarnessOptions = {}): Promis
     noThemes: true,
     noPromptTemplates: true,
     noContextFiles: true,
-    extensionFactories: [goalExtension],
+    extensionFactories: [
+      (pi) => {
+        const key = "PI_CODEX_GOAL_PROVIDER_LIMIT_AUTO_RESUME";
+        const previous = process.env[key];
+        try {
+          if (options.providerLimitAutoResume === false) {
+            process.env[key] = "0";
+          } else {
+            delete process.env[key];
+          }
+          goalExtension(pi);
+        } finally {
+          if (previous === undefined) {
+            delete process.env[key];
+          } else {
+            process.env[key] = previous;
+          }
+        }
+      },
+    ],
   });
   await loader.reload();
   return new RuntimeHarness(loader, eventBus, options);

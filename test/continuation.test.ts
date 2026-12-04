@@ -970,6 +970,28 @@ nodeTest("provider-limit pauses schedule auto-resume", async () => {
   }
 });
 
+nodeTest("provider-limit opt-out keeps the goal paused until manual resume", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const harness = await createRuntimeHarness({ providerLimitAutoResume: false });
+    await harness.runCommand("ship it");
+    harness.clearSentMessages();
+
+    await emitPersistentAssistantError(harness, 0, "usage limit has been reached");
+    fireProviderLimitAutoResume();
+
+    assert.equal(harness.snapshot().goal?.status, "paused");
+    assert.doesNotMatch(harness.footerStatuses.at(-1) ?? "", /Auto-resume/);
+    assert.equal(harness.sentMessages.length, 0);
+
+    await harness.runCommand("resume");
+    assert.equal(harness.snapshot().goal?.status, "active");
+    assert.equal(harness.sentMessages.length, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 nodeTest("provider-limit auto-resume retries instead of resuming while busy", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
