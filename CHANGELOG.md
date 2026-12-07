@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.7.14 - 2026-12-07
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore(deps): override transitive minimatch to 11.0.10 (#153) ([893b141](https://github.com/fitchmultz/pi-codex-goal/commit/893b141a926d4af79e06e48b6ebec18c06ea7dd7))
+
+### What's Changed
+
+- chore(deps): override transitive minimatch to 11.0.10 by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/153
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.13...v0.7.14
+
 ## 0.7.13 - 2026-12-07
 
 <!-- npm-release:unreleased:start -->
