@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.7.13 - 2026-12-07
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore(quality): replace custom oxc-parser boundary check with native Oxlint rules (#148) ([5ac8815](https://github.com/fitchmultz/pi-codex-goal/commit/5ac8815dfc315c97747d606b320a62f4d1ab509a))
+
+### What's Changed
+
+- chore(quality): replace custom oxc-parser boundary check with native Oxlint rules by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/148
+- fix(quality): resolve repo-policy/no-test-imports paths from repo root by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/149
+- chore: bump Pi floor to 1.8.0 (PEA-241) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/150
+- ci: standardize fleet automation refs and Node tooling by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/151
+- chore(docs): audit, enforce, and ablate unstructured agent docs by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/152
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.12...v0.7.13
+
 ## 0.7.12 - 2026-12-02
 
 <!-- npm-release:unreleased:start -->
