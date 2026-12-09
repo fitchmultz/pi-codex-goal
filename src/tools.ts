@@ -16,7 +16,7 @@ import {
 import { TOOL_PROMPT_GUIDELINES } from "./prompts.ts";
 import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
 
-const EmptyParams = Type.Object({});
+const EmptyParams = Type.Object({}, { additionalProperties: false });
 
 function createGoalParams(policy: TokenBudgetPolicy) {
   return Type.Object(
@@ -46,19 +46,22 @@ function createGoalParams(policy: TokenBudgetPolicy) {
   );
 }
 
-const UpdateGoalParams = Type.Object({
-  status: StringEnum(["complete", "blocked", "waiting"] as const, {
-    description:
-      "Complete only when no required work remains; waiting only for background work that will deliver its own message; blocked for dependencies requiring explicit user resume.",
-  }),
-  reason: Type.Optional(
-    Type.String({
-      minLength: 1,
+const UpdateGoalParams = Type.Object(
+  {
+    status: StringEnum(["complete", "blocked", "waiting"] as const, {
       description:
-        "Required for waiting: name background work that will deliver its own message. Required for blocked: explain the missing input or external dependency.",
+        "Complete only when no required work remains; waiting only for background work that will deliver its own message; blocked for dependencies requiring explicit user resume.",
     }),
-  ),
-});
+    reason: Type.Optional(
+      Type.String({
+        minLength: 1,
+        description:
+          "Required for waiting: name background work that will deliver its own message. Required for blocked: explain the missing input or external dependency.",
+      }),
+    ),
+  },
+  { additionalProperties: false },
+);
 
 export interface ToolHost {
   getGoal: () => ThreadGoal | null;

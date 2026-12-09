@@ -37,7 +37,6 @@ function run(command: string, args: string[], cwd: string): string {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
-    shell: process.platform === "win32" && command === "npm",
   });
   assert.equal(result.status, 0, result.stderr + result.stdout);
   return result.stdout;
@@ -187,6 +186,24 @@ async function checkPackage(
       () => validateCreate({ objective: "Misspelled budget", tokens_budget: minimumBudget }),
       /tokens_budget: unknown field/,
     );
+    for (const [name, args] of [
+      ["get_goal", { reaosn: "unexpected" }],
+      ["update_goal", { status: "complete", reaosn: "misspelled" }],
+    ] as const) {
+      const tool = runner.getToolDefinition(name);
+      assert.ok(tool);
+      assert.partialDeepStrictEqual(tool.parameters, { additionalProperties: false });
+      assert.throws(
+        () =>
+          validateToolArguments(tool, {
+            type: "toolCall",
+            id: name,
+            name,
+            arguments: args,
+          }),
+        /reaosn: unknown field/,
+      );
+    }
     if (!disabled) {
       assert.partialDeepStrictEqual(createGoal.parameters, {
         properties: { token_budget: { type: "integer", minimum: minimumBudget } },
@@ -370,7 +387,6 @@ nodeTest(
     assert.ok(isRecord(packed));
     const [pack] = Object.values(packed);
     assert.ok(isRecord(pack) && typeof pack.filename === "string");
-    // A Windows drive colon in the archive argument means a remote host to GNU tar.
     run("tar", ["-xzf", pack.filename], root);
     const packageRoot = join(root, "package");
     assert.equal(existsSync(join(packageRoot, "src", "index.ts")), true);
