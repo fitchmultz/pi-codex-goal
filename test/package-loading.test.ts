@@ -42,6 +42,12 @@ function run(command: string, args: string[], cwd: string): string {
   return result.stdout;
 }
 
+nodeTest("package manifest targets only supported POSIX/Android hosts", () => {
+  const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
+  assert.ok(isRecord(manifest));
+  assert.deepEqual(manifest.os, ["darwin", "linux", "android"]);
+});
+
 function copySource(root: string): string {
   const packageRoot = join(root, "package");
   mkdirSync(packageRoot);
