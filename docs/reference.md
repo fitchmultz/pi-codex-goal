@@ -6,6 +6,8 @@
 
 Requires Pi 1.9.0 or later (official Pi and `fitchmultz/pi`) and Node.js `>=24.22.3 <25 || >=26.13.1`.
 
+Supported platforms: Apple Silicon macOS, Linux, and Android/Termux. Windows is unsupported.
+
 ```sh
 pi install npm:pi-codex-goal
 # or current GitHub default branch:
