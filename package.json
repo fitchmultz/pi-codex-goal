@@ -28,6 +28,11 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
+  "os": [
+    "darwin",
+    "linux",
+    "android"
+  ],
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.ts",
@@ -45,9 +50,9 @@
     "prepublishOnly": "npm run check"
   },
   "devDependencies": {
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-tui": "1.8.0",
+    "@earendil-works/pi-ai": "1.9.0",
+    "@earendil-works/pi-coding-agent": "1.9.0",
+    "@earendil-works/pi-tui": "1.9.0",
     "@oxlint/plugins": "1.96.0",
     "@types/node": "24.19.1",
     "oxfmt": "0.81.0",

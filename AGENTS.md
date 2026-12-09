@@ -1,5 +1,7 @@
 # pi-codex-goal
 
+Supported platforms: Apple Silicon macOS, Linux, and Android/Termux. Windows is unsupported.
+
 Pi extension providing `/goal` and `get_goal` / `create_goal` / `update_goal`, persisted in Pi session custom entries (shipped directly as TypeScript with `.ts` relative imports and no build step).
 
 ## Local Pi install rule

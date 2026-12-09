@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- All goal tools reject unknown argument names so misspellings cannot silently change a request (PEA-243).
+
 ## 0.7.14 - 2026-12-07
 
 <!-- npm-release:unreleased:start -->
