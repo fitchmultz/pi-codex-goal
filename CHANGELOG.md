@@ -2,7 +2,21 @@
 
 ## Unreleased
 
+## 0.7.15 - 2026-12-09
+
+<!-- npm-release:unreleased:start -->
+
 - All goal tools reject unknown argument names so misspellings cannot silently change a request (PEA-243).
+
+<!-- npm-release:unreleased:end -->
+
+- Reject unknown fields on all goal tools (PEA-243) (#154) ([38b6e6a](https://github.com/fitchmultz/pi-codex-goal/commit/38b6e6abe39bd3933c2a73b83cd24525e8b6c3b1))
+
+### What's Changed
+
+- Reject unknown fields on all goal tools (PEA-243) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/154
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.14...v0.7.15
 
 ## 0.7.14 - 2026-12-07
 
