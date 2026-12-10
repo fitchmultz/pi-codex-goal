@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- npm no longer blocks installation on unlisted operating systems.
+
 ## 0.7.16 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->

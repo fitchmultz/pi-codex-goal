@@ -45,10 +45,10 @@ function run(command: string, args: string[], cwd: string): string {
   return result.stdout;
 }
 
-nodeTest("package manifest allows tested platforms and best-effort Windows installs", () => {
+nodeTest("package manifest does not restrict installation by OS", () => {
   const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
   assert.ok(isRecord(manifest));
-  assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
+  assert.equal(manifest.os, undefined);
 });
 
 function copySource(root: string): string {

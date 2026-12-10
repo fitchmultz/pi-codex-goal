@@ -28,12 +28,6 @@
     "CHANGELOG.md",
     "LICENSE"
   ],
-  "os": [
-    "darwin",
-    "linux",
-    "android",
-    "win32"
-  ],
   "type": "module",
   "scripts": {
     "test": "node --test test/*.test.ts",
