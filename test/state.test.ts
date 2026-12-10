@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { isRecord } from "../src/validation.ts";
 import { test as nodeTest } from "node:test";
+import { Value } from "typebox/value";
 
 import {
   formatBudget,
@@ -18,7 +18,6 @@ import {
   goalWithLiveUsage,
   goalsEquivalent,
   hostOverflowCapResetEntry,
-  isGoalCustomEntry,
   reconstructGoal,
   reconstructHostOverflowCapNeedsUserReset,
   replaceGoal,
@@ -26,7 +25,7 @@ import {
   setEntry,
   updateGoalStatus,
 } from "../src/state.ts";
-import { CUSTOM_ENTRY_TYPE, type SessionEntryLike } from "../src/types.ts";
+import { CUSTOM_ENTRY_TYPE, goalCustomEntrySchema } from "../src/types.ts";
 
 nodeTest("new goals require explicit integer token budgets of at least 500000", () => {
   assert.equal(createGoal(null, "   ").ok, false);
@@ -59,23 +58,84 @@ nodeTest("new goals require explicit integer token budgets of at least 500000", 
   }
 });
 
-nodeTest("reconstructGoal preserves saved budgets below the new-goal minimum", () => {
-  const saved = {
-    ...createThreadGoal("historical goal", 123, 1),
-    usage: { tokensUsed: 50, activeSeconds: 7 },
-  };
-  const entries: unknown = JSON.parse(
-    JSON.stringify([
-      { type: "custom", customType: CUSTOM_ENTRY_TYPE, data: setEntry(saved, "tool", 1) },
-    ]),
-  );
+function journalEntry(data: unknown) {
+  return { type: "custom", customType: CUSTOM_ENTRY_TYPE, data };
+}
 
-  const isEntry = (entry: unknown): entry is SessionEntryLike =>
-    isRecord(entry) &&
-    typeof entry.type === "string" &&
-    (!("customType" in entry) || typeof entry.customType === "string");
-  assert.ok(Array.isArray(entries) && entries.every(isEntry));
-  assert.deepEqual(reconstructGoal(entries), { goal: saved, hasGoal: true });
+nodeTest(
+  "reconstructGoal restores legacy entries without a source and preserves small budgets",
+  () => {
+    const saved = {
+      ...createThreadGoal("historical goal", 123, 1),
+      usage: { tokensUsed: 50, activeSeconds: 7 },
+    };
+    const set = journalEntry({ version: 1, kind: "set", goal: saved, at: 1 });
+    const clear = journalEntry({ version: 1, kind: "clear", clearedGoalId: saved.goalId, at: 2 });
+    assert.deepEqual(reconstructGoal([set]), { goal: saved, hasGoal: true });
+    assert.deepEqual(reconstructGoal([set, clear]), { goal: null, hasGoal: false });
+  },
+);
+
+nodeTest("reconstructGoal rejects invalid saved budgets", () => {
+  for (const budget of [-1, 500_000.5]) {
+    const set = setEntry(createThreadGoal("finish", budget, 1), "tool", 1);
+    assert.deepEqual(
+      reconstructGoal([journalEntry(set)]),
+      { goal: null, hasGoal: false },
+      `budget ${budget}`,
+    );
+  }
+});
+
+nodeTest("reconstruction ignores journal entries with unsupported versions", () => {
+  const goal = createThreadGoal("finish", null, 1);
+  const set = setEntry(goal, "tool", 1);
+  const clear = clearEntry(goal.goalId, "command", 2);
+  const usage = runtimeUsageEntry({ ...goal, usage: { tokensUsed: 10, activeSeconds: 5 } }, 2);
+  const reset = hostOverflowCapResetEntry(true, 2);
+  assert.deepEqual(reconstructGoal([journalEntry({ ...set, version: 2 })]), {
+    goal: null,
+    hasGoal: false,
+  });
+  for (const entry of [clear, usage]) {
+    assert.deepEqual(reconstructGoal([journalEntry(set), journalEntry({ ...entry, version: 2 })]), {
+      goal,
+      hasGoal: true,
+    });
+  }
+  assert.equal(
+    reconstructHostOverflowCapNeedsUserReset([journalEntry({ ...reset, version: 2 })]),
+    false,
+  );
+});
+
+nodeTest("reconstructGoal requires a non-empty reason for blocked and waiting goals", () => {
+  const goal = createThreadGoal("finish", null, 1);
+  for (const [status, reasonKey] of [
+    ["blocked", "blockedReason"],
+    ["waiting", "waitingReason"],
+  ] as const) {
+    for (const reason of [undefined, "", "   ", 42]) {
+      const set = { ...setEntry(goal, "tool", 1), goal: { ...goal, status, [reasonKey]: reason } };
+      assert.deepEqual(
+        reconstructGoal([journalEntry(set)]),
+        { goal: null, hasGoal: false },
+        `${status} reason ${JSON.stringify(reason)}`,
+      );
+    }
+    const suspended = { ...goal, status, [reasonKey]: "External dependency" };
+    const set = setEntry(suspended, "tool", 1);
+    assert.deepEqual(reconstructGoal([journalEntry(set)]), { goal: suspended, hasGoal: true });
+  }
+});
+
+nodeTest("reconstructGoal keeps restoring legacy version-1 budgets above MAX_SAFE_INTEGER", () => {
+  const legacyBudget = Number.MAX_SAFE_INTEGER + 1;
+  const goal = { ...createThreadGoal("finish", null, 1), tokenBudget: legacyBudget };
+  assert.deepEqual(reconstructGoal([journalEntry(setEntry(goal, "tool", 1))]), {
+    goal,
+    hasGoal: true,
+  });
 });
 
 nodeTest("journal validation rejects negative counters in snapshots and compact usage", () => {
@@ -87,12 +147,8 @@ nodeTest("journal validation rejects negative counters in snapshots and compact 
     const invalid = { ...goal, usage };
     const snapshot = setEntry(invalid, "tool", 1);
     const compact = runtimeUsageEntry(invalid, 1);
-    assert.equal(isGoalCustomEntry(snapshot), false, "snapshot");
-    assert.equal(isGoalCustomEntry(compact), false, "compact usage");
-    assert.deepEqual(
-      reconstructGoal([{ type: "custom", customType: CUSTOM_ENTRY_TYPE, data: snapshot }]),
-      { goal: null, hasGoal: false },
-    );
+    assert.equal(Value.Check(goalCustomEntrySchema, compact), false, "compact usage");
+    assert.deepEqual(reconstructGoal([journalEntry(snapshot)]), { goal: null, hasGoal: false });
   }
 });
 

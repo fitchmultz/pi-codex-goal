@@ -12,7 +12,6 @@ import {
   applyUsage,
   createThreadGoal,
   goalsEquivalent,
-  isThreadGoal,
   reconstructGoal,
   runtimeUsageEntry,
   setEntry,
@@ -40,14 +39,11 @@ nodeTest(
     const active = createThreadGoal("Integrate explorer reports");
     for (const invalid of [undefined, "", "   "]) {
       assert.equal(updateGoalStatus(active, "waiting", invalid).ok, false);
-      assert.equal(isThreadGoal({ ...active, status: "waiting", waitingReason: invalid }), false);
     }
     const waiting = updateGoalStatus(active, "waiting", `  ${reason}  `).goal;
     assert.ok(waiting);
     assert.equal(waiting.status, "waiting");
     assert.equal(waiting.waitingReason, reason);
-    assert.equal(isThreadGoal(waiting), true);
-    assert.equal(isThreadGoal({ ...waiting, waitingReason: 42 }), false);
     assert.equal(goalsEquivalent(waiting, { ...waiting, waitingReason: "different job" }), false);
     const usage = runtimeUsageEntry({ ...active, usage: { tokensUsed: 999, activeSeconds: 999 } });
     const entries = [setEntry(active, "tool"), setEntry(waiting, "tool"), usage].map((data) => ({

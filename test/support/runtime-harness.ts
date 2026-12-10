@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Value } from "typebox/value";
 import { mock } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
@@ -20,10 +21,10 @@ import {
 
 import goalExtension from "../../src/index.ts";
 import { CONTINUATION_RETRY_MS, PROVIDER_LIMIT_AUTO_RESUME_MS } from "../../src/runtime-config.ts";
-import { isGoalCustomEntry, reconstructGoal } from "../../src/state.ts";
+import { reconstructGoal } from "../../src/state.ts";
 import { isQueuedGoalContextCarrier, type QueuedGoalContextCarrier } from "./context-messages.ts";
 import { isRecord } from "../../src/validation.ts";
-import { CUSTOM_ENTRY_TYPE } from "../../src/types.ts";
+import { CUSTOM_ENTRY_TYPE, goalCustomEntrySchema } from "../../src/types.ts";
 import { testModel, testModelRegistry, testUi } from "./sdk-fixture.ts";
 
 export function userBeforeAgentStartEvent(
@@ -392,7 +393,7 @@ export function countGoalSetEntries(
     return (
       entry.type === "custom" &&
       entry.customType === CUSTOM_ENTRY_TYPE &&
-      isGoalCustomEntry(entry.data) &&
+      Value.Check(goalCustomEntrySchema, entry.data) &&
       entry.data.kind === "set" &&
       (goalId === undefined || entry.data.goal.goalId === goalId)
     );
@@ -407,7 +408,7 @@ export function countGoalUsageEntries(
     return (
       entry.type === "custom" &&
       entry.customType === CUSTOM_ENTRY_TYPE &&
-      isGoalCustomEntry(entry.data) &&
+      Value.Check(goalCustomEntrySchema, entry.data) &&
       entry.data.kind === "usage" &&
       (goalId === undefined || entry.data.goalId === goalId)
     );

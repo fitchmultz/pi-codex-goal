@@ -1,15 +1,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
 
 import { RUNTIME_PERSIST_INTERVAL_MS } from "./runtime-config.ts";
+import { clearEntry, cloneGoal, goalsEquivalent, runtimeUsageEntry, setEntry } from "./state.ts";
 import {
-  clearEntry,
-  cloneGoal,
-  goalsEquivalent,
-  isRuntimeUsageGoalStatus,
-  runtimeUsageEntry,
-  setEntry,
-} from "./state.ts";
-import { CUSTOM_ENTRY_TYPE, type GoalEntrySource, type ThreadGoal } from "./types.ts";
+  CUSTOM_ENTRY_TYPE,
+  runtimeUsageGoalStatusSchema,
+  type GoalEntrySource,
+  type ThreadGoal,
+} from "./types.ts";
 
 interface GoalPersistenceDeps {
   pi: Pick<ExtensionAPI, "appendEntry">;
@@ -25,8 +24,8 @@ function canPersistRuntimeUsageEntry(
     goal.objective === lastPersistedGoal.objective &&
     goal.tokenBudget === lastPersistedGoal.tokenBudget &&
     goal.createdAt === lastPersistedGoal.createdAt &&
-    isRuntimeUsageGoalStatus(goal.status) &&
-    isRuntimeUsageGoalStatus(lastPersistedGoal.status),
+    Value.Check(runtimeUsageGoalStatusSchema, goal.status) &&
+    Value.Check(runtimeUsageGoalStatusSchema, lastPersistedGoal.status),
   );
 }
 
