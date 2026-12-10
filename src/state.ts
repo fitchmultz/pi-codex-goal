@@ -4,18 +4,17 @@ import { Value } from "typebox/value";
 import {
   CUSTOM_ENTRY_TYPE,
   MAX_OBJECTIVE_CHARS,
-  goalUsageSchema,
+  goalCustomEntrySchema,
+  runtimeUsageGoalStatusSchema,
   type GoalCustomEntry,
   type GoalEntrySource,
   type GoalResult,
   type GoalSnapshot,
   type GoalStatus,
   type GoalUsage,
-  type RuntimeUsageGoalStatus,
   type SessionEntryLike,
   type ThreadGoal,
 } from "./types.ts";
-import { isRecord } from "./validation.ts";
 
 export const MIN_TOKEN_BUDGET = 500_000;
 export type TokenBudgetPolicy = number | "disabled";
@@ -144,7 +143,7 @@ export function setEntry(
 }
 
 export function runtimeUsageEntry(goal: ThreadGoal, at = unixSeconds()): GoalCustomEntry {
-  if (!isRuntimeUsageGoalStatus(goal.status)) {
+  if (!Value.Check(runtimeUsageGoalStatusSchema, goal.status)) {
     throw new Error(`Cannot persist ${goal.status} goal as runtime usage entry.`);
   }
   return {
@@ -182,86 +181,11 @@ export function hostOverflowCapResetEntry(active: boolean, at = unixSeconds()): 
   };
 }
 
-type RestoredGoalEntry =
-  | Exclude<GoalCustomEntry, { kind: "set" | "clear" }>
-  | (Omit<Extract<GoalCustomEntry, { kind: "set" }>, "source"> & { source?: unknown })
-  | (Omit<Extract<GoalCustomEntry, { kind: "clear" }>, "source"> & { source?: unknown });
-
-export function isGoalStatus(status: unknown): status is GoalStatus {
+function hasRequiredGoalReason(goal: ThreadGoal): boolean {
   return (
-    status === "active" ||
-    status === "paused" ||
-    status === "blocked" ||
-    status === "waiting" ||
-    status === "budgetLimited" ||
-    status === "complete"
+    (goal.status !== "blocked" || Boolean(goal.blockedReason?.trim())) &&
+    (goal.status !== "waiting" || Boolean(goal.waitingReason?.trim()))
   );
-}
-
-export function isRuntimeUsageGoalStatus(status: unknown): status is RuntimeUsageGoalStatus {
-  return status === "active" || status === "budgetLimited";
-}
-
-export function isGoalUsage(usage: unknown): usage is GoalUsage {
-  return Value.Check(goalUsageSchema, usage);
-}
-
-function validGoalReason(reason: unknown, required: boolean): boolean {
-  if (reason === undefined) {
-    return !required;
-  }
-  return typeof reason === "string" && (!required || reason.trim().length > 0);
-}
-
-function isGoalIdentity(goal: Record<string, unknown>): boolean {
-  return (
-    typeof goal.goalId === "string" &&
-    typeof goal.objective === "string" &&
-    typeof goal.createdAt === "number" &&
-    typeof goal.updatedAt === "number"
-  );
-}
-
-function isGoalState(goal: Record<string, unknown>): boolean {
-  return (
-    isGoalStatus(goal.status) &&
-    validGoalReason(goal.blockedReason, goal.status === "blocked") &&
-    validGoalReason(goal.waitingReason, goal.status === "waiting") &&
-    (goal.tokenBudget === null || typeof goal.tokenBudget === "number") &&
-    isGoalUsage(goal.usage)
-  );
-}
-
-export function isThreadGoal(goal: unknown): goal is ThreadGoal {
-  return isRecord(goal) && isGoalIdentity(goal) && isGoalState(goal);
-}
-
-function isRuntimeUsageEntry(entry: Record<string, unknown>): boolean {
-  return (
-    entry.source === "runtime" &&
-    typeof entry.goalId === "string" &&
-    isRuntimeUsageGoalStatus(entry.status) &&
-    isGoalUsage(entry.usage) &&
-    typeof entry.updatedAt === "number"
-  );
-}
-
-export function isGoalCustomEntry(entry: unknown): entry is RestoredGoalEntry {
-  if (!isRecord(entry) || entry.version !== 1 || typeof entry.at !== "number") {
-    return false;
-  }
-  switch (entry.kind) {
-    case "clear":
-      return entry.clearedGoalId === null || typeof entry.clearedGoalId === "string";
-    case "usage":
-      return isRuntimeUsageEntry(entry);
-    case "host_overflow_cap_reset":
-      return typeof entry.active === "boolean";
-    case "set":
-      return isThreadGoal(entry.goal);
-    default:
-      return false;
-  }
 }
 
 function canApplyRuntimeUsageEntry(
@@ -271,7 +195,7 @@ function canApplyRuntimeUsageEntry(
   if (!goal || goal.goalId !== entry.goalId) {
     return false;
   }
-  if (!isRuntimeUsageGoalStatus(goal.status)) {
+  if (!Value.Check(runtimeUsageGoalStatusSchema, goal.status)) {
     return false;
   }
   if (goal.status === "budgetLimited" && entry.status === "active") {
@@ -291,13 +215,15 @@ export function reconstructGoal(entries: Iterable<SessionEntryLike>): GoalSnapsh
     if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
       continue;
     }
-    if (!isGoalCustomEntry(entry.data)) {
+    if (!Value.Check(goalCustomEntrySchema, entry.data)) {
       continue;
     }
     if (entry.data.kind === "clear") {
       goal = null;
     } else if (entry.data.kind === "set") {
-      goal = cloneGoal(entry.data.goal);
+      if (hasRequiredGoalReason(entry.data.goal)) {
+        goal = cloneGoal(entry.data.goal);
+      }
     } else if (entry.data.kind === "usage") {
       if (!canApplyRuntimeUsageEntry(goal, entry.data)) {
         continue;
@@ -324,7 +250,7 @@ export function reconstructHostOverflowCapNeedsUserReset(
     if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
       continue;
     }
-    if (!isGoalCustomEntry(entry.data)) {
+    if (!Value.Check(goalCustomEntrySchema, entry.data)) {
       continue;
     }
     if (entry.data.kind === "host_overflow_cap_reset") {

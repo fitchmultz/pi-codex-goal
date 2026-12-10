@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
+import { Value } from "typebox/value";
 import { isRecord } from "../src/validation.ts";
 import { test as nodeTest } from "node:test";
 
 import { RUNTIME_PERSIST_INTERVAL_MS } from "../src/runtime-config.ts";
-import {
-  isGoalCustomEntry,
-  reconstructGoal,
-  createThreadGoal,
-  runtimeUsageEntry,
-  setEntry,
-} from "../src/state.ts";
-import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
+import { reconstructGoal, createThreadGoal, runtimeUsageEntry, setEntry } from "../src/state.ts";
+import { CUSTOM_ENTRY_TYPE, goalCustomEntrySchema } from "../src/types.ts";
 import {
   assistantMessage,
   countGoalSetEntries,
@@ -33,7 +28,7 @@ nodeTest("duplicate update_goal complete appends only one complete entry", async
     return (
       entry.type === "custom" &&
       entry.customType === CUSTOM_ENTRY_TYPE &&
-      isGoalCustomEntry(entry.data) &&
+      Value.Check(goalCustomEntrySchema, entry.data) &&
       entry.data.kind === "set" &&
       entry.data.goal.status === "complete"
     );

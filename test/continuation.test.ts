@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
+import { Value } from "typebox/value";
 import { isRecord } from "../src/validation.ts";
 import { mock, test as nodeTest } from "node:test";
 
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 
 import { formatFooterStatus } from "../src/format.ts";
-import { isGoalCustomEntry, setEntry } from "../src/state.ts";
-import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
+import { setEntry } from "../src/state.ts";
+import { CUSTOM_ENTRY_TYPE, goalCustomEntrySchema } from "../src/types.ts";
 import {
   assistantMessage,
   createRuntimeHarness,
@@ -302,7 +303,7 @@ nodeTest("duplicate update_goal completion does not double count its calling tur
       (entry) =>
         entry.type === "custom" &&
         entry.customType === CUSTOM_ENTRY_TYPE &&
-        isGoalCustomEntry(entry.data) &&
+        Value.Check(goalCustomEntrySchema, entry.data) &&
         entry.data.kind === "set" &&
         entry.data.goal.status === "complete",
     ).length,
@@ -687,7 +688,7 @@ nodeTest("completing a goal cancels a scheduled continuation before it is sent",
       return (
         entry.type === "custom" &&
         entry.customType === CUSTOM_ENTRY_TYPE &&
-        isGoalCustomEntry(entry.data) &&
+        Value.Check(goalCustomEntrySchema, entry.data) &&
         entry.data.kind === "set" &&
         entry.data.goal.status === "complete"
       );
