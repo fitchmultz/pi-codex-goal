@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.7.19 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Validate saved goals with a single journal schema (#161) ([591b964](https://github.com/fitchmultz/pi-codex-goal/commit/591b96434307d64e022956a8747eed003e091d8c))
+
+### What's Changed
+
+- Validate saved goals with a single journal schema by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/161
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.18...v0.7.19
+
 ## 0.7.18 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->

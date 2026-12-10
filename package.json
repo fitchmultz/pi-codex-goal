@@ -1,6 +1,6 @@
 {
   "name": "pi-codex-goal",
-  "version": "0.7.18",
+  "version": "0.7.19",
   "description": "Codex-style goal tracking and continuation for pi.",
   "keywords": [
     "codex",
