@@ -7,12 +7,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { test as nodeTest, type TestContext } from "node:test";
 
 import {
@@ -34,41 +33,16 @@ function tempRoot(t: TestContext): string {
   return root;
 }
 
-function resolveNpmCli(): string {
-  const npmExecPath = process.env.npm_execpath;
-  if (
-    npmExecPath !== undefined &&
-    basename(npmExecPath) === "npm-cli.js" &&
-    existsSync(npmExecPath)
-  ) {
-    return resolve(npmExecPath);
-  }
-  const dirs = [dirname(process.execPath), ...(process.env.PATH ?? "").split(delimiter)];
-  for (const dir of dirs) {
-    if (dir === "") {
-      continue;
-    }
-    const bundled = resolve(dir, "node_modules", "npm", "bin", "npm-cli.js");
-    if (existsSync(bundled)) {
-      return bundled;
-    }
-    const launcher = join(dir, "npm");
-    if (existsSync(launcher)) {
-      const resolved = realpathSync(launcher);
-      if (basename(resolved) === "npm-cli.js") {
-        return resolved;
-      }
-    }
-  }
-  throw new Error("Could not locate npm-cli.js next to Node or on PATH");
-}
-
 function run(command: string, args: string[], cwd: string): string {
-  // Windows .cmd shims require a shell; keep native PATH execution elsewhere.
-  const result =
-    process.platform === "win32" && command === "npm"
-      ? spawnSync(process.execPath, [resolveNpmCli(), ...args], { cwd, encoding: "utf8" })
-      : spawnSync(command, args, { cwd, encoding: "utf8" });
+  const npmExecPath = process.env.npm_execpath;
+  let result;
+  if (command === "npm" && npmExecPath !== undefined) {
+    result = spawnSync(process.execPath, [npmExecPath, ...args], { cwd, encoding: "utf8" });
+  } else if (command === "npm" && process.platform === "win32") {
+    throw new Error("Run package-loading tests through npm on Windows so npm_execpath is set.");
+  } else {
+    result = spawnSync(command, args, { cwd, encoding: "utf8" });
+  }
   assert.equal(result.status, 0, result.error?.message ?? result.stderr + result.stdout);
   return result.stdout;
 }
