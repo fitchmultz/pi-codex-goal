@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { Value } from "typebox/value";
 
 import {
   CUSTOM_ENTRY_TYPE,
   MAX_OBJECTIVE_CHARS,
+  goalUsageSchema,
   type GoalCustomEntry,
   type GoalEntrySource,
   type GoalResult,
@@ -201,11 +203,7 @@ export function isRuntimeUsageGoalStatus(status: unknown): status is RuntimeUsag
 }
 
 export function isGoalUsage(usage: unknown): usage is GoalUsage {
-  return (
-    isRecord(usage) &&
-    typeof usage.tokensUsed === "number" &&
-    typeof usage.activeSeconds === "number"
-  );
+  return Value.Check(goalUsageSchema, usage);
 }
 
 function validGoalReason(reason: unknown, required: boolean): boolean {
