@@ -34,18 +34,21 @@ function tempRoot(t: TestContext): string {
 }
 
 function run(command: string, args: string[], cwd: string): string {
-  const result = spawnSync(command, args, {
-    cwd,
-    encoding: "utf8",
-  });
-  assert.equal(result.status, 0, result.stderr + result.stdout);
+  // Run npm through Node on Windows instead of spawning the .cmd shim.
+  const npmCli =
+    process.platform === "win32" && command === "npm" ? process.env.npm_execpath : undefined;
+  const result =
+    npmCli !== undefined
+      ? spawnSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8" })
+      : spawnSync(command, args, { cwd, encoding: "utf8" });
+  assert.equal(result.status, 0, result.error?.message ?? result.stderr + result.stdout);
   return result.stdout;
 }
 
-nodeTest("package manifest targets only supported POSIX/Android hosts", () => {
+nodeTest("package manifest allows tested platforms and best-effort Windows installs", () => {
   const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
   assert.ok(isRecord(manifest));
-  assert.deepEqual(manifest.os, ["darwin", "linux", "android"]);
+  assert.deepEqual(manifest.os, ["darwin", "linux", "android", "win32"]);
 });
 
 function copySource(root: string): string {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Install on Windows without npm rejecting the platform. Windows support is best-effort (#155).
+
 ## 0.7.15 - 2026-12-09
 
 <!-- npm-release:unreleased:start -->
