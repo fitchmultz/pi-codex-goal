@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.7.18 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Resolve npm CLI for direct package tests (#158) ([d8b3786](https://github.com/fitchmultz/pi-codex-goal/commit/d8b378610941639c19c19cf0ceae76a4f9ac5392))
+
+### What's Changed
+
+- Resolve npm CLI for direct package tests by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/158
+- Drop custom Windows npm-cli.js search in package-loading test by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/159
+- Reject invalid goal usage during journal restoration by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/160
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.17...v0.7.18
+
 ## 0.7.17 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->
