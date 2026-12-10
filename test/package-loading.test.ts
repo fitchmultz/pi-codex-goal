@@ -39,11 +39,7 @@ function run(command: string, args: string[], cwd: string): string {
   if (command === "npm" && npmExecPath !== undefined) {
     result = spawnSync(process.execPath, [npmExecPath, ...args], { cwd, encoding: "utf8" });
   } else if (command === "npm" && process.platform === "win32") {
-    result = spawnSync(process.env.ComSpec ?? "cmd.exe", ["/d", "/c", "npm", ...args], {
-      cwd,
-      encoding: "utf8",
-      windowsHide: true,
-    });
+    throw new Error("Run package-loading tests through npm on Windows so npm_execpath is set.");
   } else {
     result = spawnSync(command, args, { cwd, encoding: "utf8" });
   }
