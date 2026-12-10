@@ -2,7 +2,21 @@
 
 ## Unreleased
 
+## 0.7.17 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+
 - npm no longer blocks installation on unlisted operating systems.
+
+<!-- npm-release:unreleased:end -->
+
+- Let npm install without an OS allowlist (#157) ([cc72708](https://github.com/fitchmultz/pi-codex-goal/commit/cc7270857e3e8dae70d55fb8b11bafcb765cb809))
+
+### What's Changed
+
+- Let npm install without an OS allowlist by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/157
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.16...v0.7.17
 
 ## 0.7.16 - 2026-12-10
 
