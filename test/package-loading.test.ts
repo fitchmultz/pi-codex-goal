@@ -64,9 +64,9 @@ function resolveNpmCli(): string {
 }
 
 function run(command: string, args: string[], cwd: string): string {
-  // Run npm through Node so direct test runs also work without spawning a Windows .cmd shim.
+  // Windows .cmd shims require a shell; keep native PATH execution elsewhere.
   const result =
-    command === "npm"
+    process.platform === "win32" && command === "npm"
       ? spawnSync(process.execPath, [resolveNpmCli(), ...args], { cwd, encoding: "utf8" })
       : spawnSync(command, args, { cwd, encoding: "utf8" });
   assert.equal(result.status, 0, result.error?.message ?? result.stderr + result.stdout);
