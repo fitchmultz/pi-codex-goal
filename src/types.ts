@@ -4,6 +4,9 @@ export const CUSTOM_ENTRY_TYPE = "pi-codex-goal";
 export const MAX_OBJECTIVE_CHARS = 8000;
 
 const nonNegativeSafeIntSchema = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+// Legacy pre-#87 version-1 goals could store positive integer budgets above MAX_SAFE_INTEGER;
+// new goals are still bounded by validateTokenBudget().
+const persistedTokenBudgetSchema = Type.Integer({ minimum: 0 });
 export const goalUsageSchema = Type.Object({
   tokensUsed: nonNegativeSafeIntSchema,
   activeSeconds: nonNegativeSafeIntSchema,
@@ -31,7 +34,7 @@ export const threadGoalSchema = Type.Object({
   status: goalStatusSchema,
   blockedReason: Type.Optional(Type.String()),
   waitingReason: Type.Optional(Type.String()),
-  tokenBudget: Type.Union([Type.Null(), nonNegativeSafeIntSchema]),
+  tokenBudget: Type.Union([Type.Null(), persistedTokenBudgetSchema]),
   usage: goalUsageSchema,
   createdAt: Type.Number(),
   updatedAt: Type.Number(),

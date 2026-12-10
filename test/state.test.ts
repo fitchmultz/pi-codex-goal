@@ -77,7 +77,7 @@ nodeTest(
 );
 
 nodeTest("reconstructGoal rejects invalid saved budgets", () => {
-  for (const budget of [-1, 500_000.5, Number.MAX_SAFE_INTEGER + 1]) {
+  for (const budget of [-1, 500_000.5]) {
     const set = setEntry(createThreadGoal("finish", budget, 1), "tool", 1);
     assert.deepEqual(
       reconstructGoal([journalEntry(set)]),
@@ -127,6 +127,15 @@ nodeTest("reconstructGoal requires a non-empty reason for blocked and waiting go
     const set = setEntry(suspended, "tool", 1);
     assert.deepEqual(reconstructGoal([journalEntry(set)]), { goal: suspended, hasGoal: true });
   }
+});
+
+nodeTest("reconstructGoal keeps restoring legacy version-1 budgets above MAX_SAFE_INTEGER", () => {
+  const legacyBudget = Number.MAX_SAFE_INTEGER + 1;
+  const goal = { ...createThreadGoal("finish", null, 1), tokenBudget: legacyBudget };
+  assert.deepEqual(reconstructGoal([journalEntry(setEntry(goal, "tool", 1))]), {
+    goal,
+    hasGoal: true,
+  });
 });
 
 nodeTest("journal validation rejects negative counters in snapshots and compact usage", () => {
