@@ -2,7 +2,21 @@
 
 ## Unreleased
 
+## 0.7.16 - 2026-12-10
+
+<!-- npm-release:unreleased:start -->
+
 - Install on Windows without npm rejecting the platform. Windows support is best-effort (#155).
+
+<!-- npm-release:unreleased:end -->
+
+- Allow installation on Windows (#156) ([a0a1f5f](https://github.com/fitchmultz/pi-codex-goal/commit/a0a1f5f0bb21446066fabab3d3226e6d5bb9ea4c))
+
+### What's Changed
+
+- Allow installation on Windows by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/156
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.15...v0.7.16
 
 ## 0.7.15 - 2026-12-09
 
