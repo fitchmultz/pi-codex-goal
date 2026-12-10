@@ -18,6 +18,7 @@ import {
   goalWithLiveUsage,
   goalsEquivalent,
   hostOverflowCapResetEntry,
+  isGoalCustomEntry,
   reconstructGoal,
   reconstructHostOverflowCapNeedsUserReset,
   replaceGoal,
@@ -75,6 +76,24 @@ nodeTest("reconstructGoal preserves saved budgets below the new-goal minimum", (
     (!("customType" in entry) || typeof entry.customType === "string");
   assert.ok(Array.isArray(entries) && entries.every(isEntry));
   assert.deepEqual(reconstructGoal(entries), { goal: saved, hasGoal: true });
+});
+
+nodeTest("journal validation rejects negative counters in snapshots and compact usage", () => {
+  const goal = createThreadGoal("finish", 500_000, 1);
+  for (const usage of [
+    { tokensUsed: -1_000, activeSeconds: 0 },
+    { tokensUsed: 0, activeSeconds: -10 },
+  ]) {
+    const invalid = { ...goal, usage };
+    const snapshot = setEntry(invalid, "tool", 1);
+    const compact = runtimeUsageEntry(invalid, 1);
+    assert.equal(isGoalCustomEntry(snapshot), false, "snapshot");
+    assert.equal(isGoalCustomEntry(compact), false, "compact usage");
+    assert.deepEqual(
+      reconstructGoal([{ type: "custom", customType: CUSTOM_ENTRY_TYPE, data: snapshot }]),
+      { goal: null, hasGoal: false },
+    );
+  }
 });
 
 nodeTest("reconstructGoal follows branch-local set and clear entries", () => {

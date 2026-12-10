@@ -1,12 +1,16 @@
+import { Type, type Static } from "typebox";
+
 export const CUSTOM_ENTRY_TYPE = "pi-codex-goal";
 export const MAX_OBJECTIVE_CHARS = 8000;
 
 export type GoalStatus = "active" | "paused" | "blocked" | "waiting" | "budgetLimited" | "complete";
 
-export interface GoalUsage {
-  tokensUsed: number;
-  activeSeconds: number;
-}
+const usageCounter = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+export const goalUsageSchema = Type.Object({
+  tokensUsed: usageCounter,
+  activeSeconds: usageCounter,
+});
+export type GoalUsage = Static<typeof goalUsageSchema>;
 
 export interface ThreadGoal {
   goalId: string;
