@@ -25,7 +25,6 @@ export type GoalUsage = Static<typeof goalUsageSchema>;
 const activeStatus = Type.Literal("active");
 const budgetLimitedStatus = Type.Literal("budgetLimited");
 export const runtimeUsageGoalStatusSchema = Type.Union([activeStatus, budgetLimitedStatus]);
-export type RuntimeUsageGoalStatus = Static<typeof runtimeUsageGoalStatusSchema>;
 
 export const goalStatusSchema = Type.Union([
   activeStatus,
