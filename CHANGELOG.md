@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.7.21 - 2026-12-11
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: upgrade dev dependencies to latest and remove unused type alias (#164) ([6b8ef3b](https://github.com/fitchmultz/pi-codex-goal/commit/6b8ef3be5aecc8ef6e3639317baa579394c8768b))
+
+### What's Changed
+
+- chore: upgrade dev dependencies and remove unused type alias by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/164
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.20...v0.7.21
+
 ## 0.7.20 - 2026-12-11
 
 <!-- npm-release:unreleased:start -->
