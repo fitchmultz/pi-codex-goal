@@ -19,6 +19,7 @@ import {
   goalsEquivalent,
   hostOverflowCapResetEntry,
   reconstructGoal,
+  reconstructGoalBranch,
   reconstructHostOverflowCapNeedsUserReset,
   replaceGoal,
   runtimeUsageEntry,
@@ -138,17 +139,23 @@ nodeTest("reconstructGoal keeps restoring legacy version-1 budgets above MAX_SAF
   });
 });
 
-nodeTest("journal validation rejects negative counters in snapshots and compact usage", () => {
+nodeTest("journal validation rejects out-of-range counters in snapshots and compact usage", () => {
   const goal = createThreadGoal("finish", 500_000, 1);
   for (const usage of [
     { tokensUsed: -1_000, activeSeconds: 0 },
     { tokensUsed: 0, activeSeconds: -10 },
+    { tokensUsed: Number.MAX_SAFE_INTEGER + 1, activeSeconds: 0 },
+    { tokensUsed: 0, activeSeconds: Number.MAX_SAFE_INTEGER + 1 },
   ]) {
     const invalid = { ...goal, usage };
     const snapshot = setEntry(invalid, "tool", 1);
     const compact = runtimeUsageEntry(invalid, 1);
     assert.equal(Value.Check(goalCustomEntrySchema, compact), false, "compact usage");
     assert.deepEqual(reconstructGoal([journalEntry(snapshot)]), { goal: null, hasGoal: false });
+    assert.deepEqual(
+      reconstructGoal([journalEntry(setEntry(goal, "tool", 1)), journalEntry(compact)]).goal,
+      goal,
+    );
   }
 });
 
@@ -299,6 +306,41 @@ nodeTest("reconstructHostOverflowCapNeedsUserReset survives goal clear entries",
   assert.deepEqual(reconstructGoal(branch), { goal: null, hasGoal: false });
 });
 
+nodeTest("replays a dense 10,001-entry branch once to restore the goal and reset history", () => {
+  const goal = createThreadGoal("finish", null, 1);
+  const final = { ...goal, updatedAt: 10_001, usage: { tokensUsed: 12_000, activeSeconds: 500 } };
+  const branch = [
+    journalEntry(hostOverflowCapResetEntry(false, 1)),
+    ...Array.from({ length: 9_998 }, (_, i) =>
+      journalEntry(setEntry({ ...goal, updatedAt: i + 2 }, "runtime", i + 2)),
+    ),
+    journalEntry(runtimeUsageEntry(final, 10_000)),
+    journalEntry(hostOverflowCapResetEntry(true, 10_001)),
+  ];
+
+  let fastestMs = Infinity;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let passes = 0;
+    const entries = {
+      [Symbol.iterator]() {
+        passes += 1;
+        return branch.values();
+      },
+    };
+    const start = performance.now();
+    const replayed = reconstructGoalBranch(entries);
+    fastestMs = Math.min(fastestMs, performance.now() - start);
+
+    assert.equal(passes, 1);
+    assert.deepEqual(replayed, {
+      snapshot: { goal: final, hasGoal: true },
+      hostOverflowCapNeedsUserReset: true,
+    });
+  }
+  // Allow headroom for shared runners while catching per-entry interpretation.
+  assert.ok(fastestMs < 50, `dense branch replay took ${fastestMs.toFixed(1)} ms`);
+});
+
 nodeTest("applyUsage marks active goals budgetLimited after crossing budget", () => {
   const created = createThreadGoal("finish", 10);
 
@@ -382,6 +424,16 @@ nodeTest("goalWithLiveUsage adds in-progress active time for display", () => {
 
   assert.equal(live?.usage.activeSeconds, 10);
   assert.equal(created.usage.activeSeconds, 0);
+});
+
+nodeTest("goalWithLiveUsage saturates active time without changing persisted usage", () => {
+  const current = createThreadGoal("finish");
+  current.usage.activeSeconds = Number.MAX_SAFE_INTEGER - 1;
+
+  const live = goalWithLiveUsage(current, current.goalId, 1_000, 3_000);
+
+  assert.equal(live?.usage.activeSeconds, Number.MAX_SAFE_INTEGER);
+  assert.equal(current.usage.activeSeconds, Number.MAX_SAFE_INTEGER - 1);
 });
 
 nodeTest("maximum goal objective length remains 8000 Unicode scalars in this package", () => {

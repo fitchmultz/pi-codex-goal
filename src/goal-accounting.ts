@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-wor
 
 import { budgetLimitPrompt } from "./prompts.ts";
 import { applyUsage, isAccountableGoal } from "./state.ts";
-import { CUSTOM_ENTRY_TYPE, type ThreadGoal } from "./types.ts";
+import { CUSTOM_ENTRY_TYPE, saturatingAddNonNegativeSafeInt, type ThreadGoal } from "./types.ts";
 
 export interface AccountingState {
   activeGoalId: string | null;
@@ -34,18 +34,11 @@ export function createAccountingState(): AccountingState {
   };
 }
 
-function usageChannelTokens(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-  return Math.max(0, Math.trunc(value));
-}
-
 export function assistantTurnTokens(message: AssistantTurnMessage): number {
   if (message.role !== "assistant" || !message.usage) {
     return 0;
   }
-  return usageChannelTokens(message.usage.input) + usageChannelTokens(message.usage.output);
+  return saturatingAddNonNegativeSafeInt(message.usage.input, message.usage.output);
 }
 
 /** Native child IDs extend the calling ID with /n; their usage belongs to its response. */

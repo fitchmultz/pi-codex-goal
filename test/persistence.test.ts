@@ -269,6 +269,59 @@ nodeTest(
   },
 );
 
+nodeTest(
+  "a paused goal with saturated usage survives branch and lone-snapshot replay",
+  async () => {
+    const harness = await createRuntimeHarness();
+    const max = Number.MAX_SAFE_INTEGER;
+    const active = createThreadGoal("ship it");
+    active.usage = { tokensUsed: max, activeSeconds: max - 1 };
+    harness.entries.push({
+      type: "custom",
+      id: "entry-max-usage",
+      parentId: null,
+      timestamp: new Date(0).toISOString(),
+      customType: CUSTOM_ENTRY_TYPE,
+      data: setEntry(active, "runtime"),
+    });
+
+    const originalNow = Date.now;
+    let now = originalNow();
+    Date.now = () => now;
+    try {
+      await harness.reloadSession();
+      for (let turnIndex = 0; turnIndex < 2; turnIndex += 1) {
+        await harness.emit("turn_start", { type: "turn_start", turnIndex, timestamp: now });
+        now += 1_000;
+        await harness.emit("turn_end", {
+          type: "turn_end",
+          turnIndex,
+          message: assistantMessage("stop", { input: 1, output: 0 }),
+          toolResults: [],
+        });
+      }
+      await harness.runCommand("pause");
+    } finally {
+      Date.now = originalNow;
+    }
+
+    const pausedEntry = harness.entries.at(-1);
+    assert.ok(pausedEntry);
+    const restored = reconstructGoal([pausedEntry]).goal;
+    assert.equal(restored?.status, "paused");
+    assert.equal(restored.goalId, active.goalId);
+    assert.deepEqual(restored.usage, { tokensUsed: max, activeSeconds: max });
+    assert.deepEqual(harness.snapshot().goal, restored);
+
+    await harness.reloadSession("reload");
+    const { details } = await harness.runTool("get_goal", {});
+    assert.ok(isRecord(details) && isRecord(details.goal));
+    assert.equal(details.goal.status, "paused");
+    assert.equal(details.goal.tokensUsed, max);
+    assert.equal(details.goal.timeUsedSeconds, max);
+  },
+);
+
 nodeTest("compaction with unchanged paused goal appends no new entry", async () => {
   const harness = await createRuntimeHarness();
   await harness.runCommand("ship it");

@@ -4,6 +4,15 @@ export const CUSTOM_ENTRY_TYPE = "pi-codex-goal";
 export const MAX_OBJECTIVE_CHARS = 8000;
 
 const nonNegativeSafeIntSchema = Type.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
+
+function nonNegativeInteger(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.trunc(value)) : 0;
+}
+
+export function saturatingAddNonNegativeSafeInt(a: number, b: number): number {
+  return Math.min(Number.MAX_SAFE_INTEGER, nonNegativeInteger(a) + nonNegativeInteger(b));
+}
+
 // Legacy pre-#87 version-1 goals could store positive integer budgets above MAX_SAFE_INTEGER;
 // new goals are still bounded by validateTokenBudget().
 const persistedTokenBudgetSchema = Type.Integer({ minimum: 0 });
