@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { Value } from "typebox/value";
+import { Compile } from "typebox/compile";
 
 import {
   CUSTOM_ENTRY_TYPE,
   MAX_OBJECTIVE_CHARS,
   goalCustomEntrySchema,
   runtimeUsageGoalStatusSchema,
+  saturatingAddNonNegativeSafeInt,
   type GoalCustomEntry,
   type GoalEntrySource,
   type GoalResult,
@@ -18,6 +19,9 @@ import {
 
 export const MIN_TOKEN_BUDGET = 500_000;
 export type TokenBudgetPolicy = number | "disabled";
+
+const goalCustomEntryValidator = Compile(goalCustomEntrySchema);
+const runtimeUsageGoalStatusValidator = Compile(runtimeUsageGoalStatusSchema);
 
 export function parseTokenBudgetPolicy(value: string | undefined): TokenBudgetPolicy {
   if (value === undefined) {
@@ -98,12 +102,16 @@ export function validateTokenBudget(
   return null;
 }
 
+export const effectiveTokenBudget = (tokenBudget: number | null): number | null =>
+  tokenBudget === null ? null : Math.min(tokenBudget, Number.MAX_SAFE_INTEGER);
+
 export function statusAfterBudgetLimit(
   status: GoalStatus,
   tokensUsed: number,
   tokenBudget: number | null,
 ): GoalStatus {
-  if (status === "active" && tokenBudget !== null && tokensUsed >= tokenBudget) {
+  const limit = effectiveTokenBudget(tokenBudget);
+  if (status === "active" && limit !== null && tokensUsed >= limit) {
     return "budgetLimited";
   }
   return status;
@@ -143,7 +151,7 @@ export function setEntry(
 }
 
 export function runtimeUsageEntry(goal: ThreadGoal, at = unixSeconds()): GoalCustomEntry {
-  if (!Value.Check(runtimeUsageGoalStatusSchema, goal.status)) {
+  if (!runtimeUsageGoalStatusValidator.Check(goal.status)) {
     throw new Error(`Cannot persist ${goal.status} goal as runtime usage entry.`);
   }
   return {
@@ -195,7 +203,7 @@ function canApplyRuntimeUsageEntry(
   if (!goal || goal.goalId !== entry.goalId) {
     return false;
   }
-  if (!Value.Check(runtimeUsageGoalStatusSchema, goal.status)) {
+  if (!runtimeUsageGoalStatusValidator.Check(goal.status)) {
     return false;
   }
   if (goal.status === "budgetLimited" && entry.status === "active") {
@@ -208,57 +216,57 @@ function canApplyRuntimeUsageEntry(
   );
 }
 
-export function reconstructGoal(entries: Iterable<SessionEntryLike>): GoalSnapshot {
+export function reconstructGoalBranch(entries: Iterable<SessionEntryLike>): {
+  snapshot: GoalSnapshot;
+  hostOverflowCapNeedsUserReset: boolean;
+} {
   let goal: ThreadGoal | null = null;
+  let hostOverflowCapNeedsUserReset = false;
 
   for (const entry of entries) {
     if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
       continue;
     }
-    if (!Value.Check(goalCustomEntrySchema, entry.data)) {
+    const data = entry.data;
+    if (!goalCustomEntryValidator.Check(data)) {
       continue;
     }
-    if (entry.data.kind === "clear") {
-      goal = null;
-    } else if (entry.data.kind === "set") {
-      if (hasRequiredGoalReason(entry.data.goal)) {
-        goal = cloneGoal(entry.data.goal);
-      }
-    } else if (entry.data.kind === "usage") {
-      if (!canApplyRuntimeUsageEntry(goal, entry.data)) {
-        continue;
-      }
-      goal = cloneGoal(goal);
-      goal.status = entry.data.status;
-      goal.usage = cloneUsage(entry.data.usage);
-      goal.updatedAt = entry.data.updatedAt;
+    switch (data.kind) {
+      case "clear":
+        goal = null;
+        break;
+      case "set":
+        if (hasRequiredGoalReason(data.goal)) {
+          goal = cloneGoal(data.goal);
+        }
+        break;
+      case "usage":
+        if (canApplyRuntimeUsageEntry(goal, data)) {
+          goal.status = data.status;
+          goal.usage = cloneUsage(data.usage);
+          goal.updatedAt = data.updatedAt;
+        }
+        break;
+      case "host_overflow_cap_reset":
+        hostOverflowCapNeedsUserReset = data.active;
+        break;
     }
   }
 
   return {
-    goal,
-    hasGoal: goal !== null,
+    snapshot: { goal, hasGoal: goal !== null },
+    hostOverflowCapNeedsUserReset,
   };
+}
+
+export function reconstructGoal(entries: Iterable<SessionEntryLike>): GoalSnapshot {
+  return reconstructGoalBranch(entries).snapshot;
 }
 
 export function reconstructHostOverflowCapNeedsUserReset(
   entries: Iterable<SessionEntryLike>,
 ): boolean {
-  let needsReset = false;
-
-  for (const entry of entries) {
-    if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
-      continue;
-    }
-    if (!Value.Check(goalCustomEntrySchema, entry.data)) {
-      continue;
-    }
-    if (entry.data.kind === "host_overflow_cap_reset") {
-      needsReset = entry.data.active;
-    }
-  }
-
-  return needsReset;
+  return reconstructGoalBranch(entries).hostOverflowCapNeedsUserReset;
 }
 
 export function createGoal(
@@ -464,18 +472,24 @@ export function applyUsage(
     return { goal: current, changed: false, crossedBudget: false };
   }
 
-  const tokens = Math.max(0, Math.trunc(tokensDelta));
-  const seconds = Math.max(0, Math.trunc(activeSecondsDelta));
-  if (tokens === 0 && seconds === 0) {
+  const tokensUsed = saturatingAddNonNegativeSafeInt(current.usage.tokensUsed, tokensDelta);
+  const activeSeconds = saturatingAddNonNegativeSafeInt(
+    current.usage.activeSeconds,
+    activeSecondsDelta,
+  );
+  if (tokensUsed === current.usage.tokensUsed && activeSeconds === current.usage.activeSeconds) {
     return { goal: current, changed: false, crossedBudget: false };
   }
 
-  const goal = cloneGoal(current);
-  const wasUnderBudget = goal.tokenBudget === null || goal.usage.tokensUsed < goal.tokenBudget;
-  goal.usage.tokensUsed += tokens;
-  goal.usage.activeSeconds += seconds;
-  goal.status = statusAfterBudgetLimit(goal.status, goal.usage.tokensUsed, goal.tokenBudget);
-  goal.updatedAt = unixSeconds();
+  const { tokenBudget } = current;
+  const limit = effectiveTokenBudget(tokenBudget);
+  const wasUnderBudget = limit === null || current.usage.tokensUsed < limit;
+  const goal = {
+    ...current,
+    usage: { ...current.usage, tokensUsed, activeSeconds },
+    status: statusAfterBudgetLimit(current.status, tokensUsed, tokenBudget),
+    updatedAt: unixSeconds(),
+  };
 
   const crossedBudget =
     current.status === "active" && wasUnderBudget && goal.status === "budgetLimited";
@@ -498,12 +512,13 @@ export function goalWithLiveUsage(
     return current;
   }
 
-  const liveSeconds = Math.max(0, Math.floor((now - lastAccountedAt) / 1000));
-  if (liveSeconds === 0) {
+  const activeSeconds = saturatingAddNonNegativeSafeInt(
+    current.usage.activeSeconds,
+    (now - lastAccountedAt) / 1000,
+  );
+  if (activeSeconds === current.usage.activeSeconds) {
     return current;
   }
 
-  const goal = cloneGoal(current);
-  goal.usage.activeSeconds += liveSeconds;
-  return goal;
+  return { ...current, usage: { ...current.usage, activeSeconds } };
 }

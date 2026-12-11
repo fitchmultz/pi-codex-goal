@@ -8,7 +8,7 @@ import {
   type GoalTransitionEffect,
   type GoalTransitionPlan,
 } from "../src/goal-transition.ts";
-import { cloneGoal, createThreadGoal } from "../src/state.ts";
+import { applyUsage, cloneGoal, createThreadGoal } from "../src/state.ts";
 import type { GoalStatus, ThreadGoal } from "../src/types.ts";
 
 function effectTypes(effects: readonly GoalTransitionEffect[]): string[] {
@@ -532,6 +532,23 @@ nodeTest("runtime_accounting rejects under-budget budgetLimited next", () => {
     /usage\.tokensUsed must be at or above tokenBudget/,
   );
 });
+
+nodeTest(
+  "runtime_accounting accepts legacy token budgets above MAX_SAFE_INTEGER reaching the safe-int ceiling",
+  () => {
+    const current: ThreadGoal = {
+      ...createThreadGoal("legacy ceiling", Number.MAX_SAFE_INTEGER + 1),
+      usage: { tokensUsed: Number.MAX_SAFE_INTEGER - 1, activeSeconds: 0 },
+    };
+    const updated = applyUsage(current, 2, 0);
+    assert.ok(updated.goal);
+    assert.equal(updated.goal.status, "budgetLimited");
+    const plan = planGoalTransition(current, runtimeRequest(updated.goal));
+    assert.ok(plan.nextGoal);
+    assert.equal(plan.nextGoal.status, "budgetLimited");
+    assert.equal(plan.nextGoal.usage.tokensUsed, Number.MAX_SAFE_INTEGER);
+  },
+);
 
 nodeTest("runtime_accounting rejects budgetLimited to active", () => {
   const current = {

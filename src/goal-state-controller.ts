@@ -14,8 +14,7 @@ import type { GoalRecoveryMachineState } from "./recovery-machine.ts";
 import {
   goalsEquivalent,
   hostOverflowCapResetEntry,
-  reconstructGoal,
-  reconstructHostOverflowCapNeedsUserReset,
+  reconstructGoalBranch,
   updateGoalStatus,
 } from "./state.ts";
 import {
@@ -155,13 +154,15 @@ class StateController implements GoalStateController {
   reloadFromSession = (ctx: ExtensionContext): void => {
     this.deps.invalidateDeliveries();
     const previousGoalId = this.getGoal()?.goalId ?? null;
-    const branch = ctx.sessionManager.getBranch();
-    const reconstructed = reconstructGoal(branch).goal;
+    const {
+      snapshot: { goal: reconstructed },
+      hostOverflowCapNeedsUserReset,
+    } = reconstructGoalBranch(ctx.sessionManager.getBranch());
     this.deps.persistence.setGoalSnapshot(reconstructed);
     this.deps.persistence.syncPersistedSnapshot(reconstructed);
     this.deps
       .getRecoveryState()
-      .syncHostOverflowUserResetFromSession(reconstructHostOverflowCapNeedsUserReset(branch));
+      .syncHostOverflowUserResetFromSession(hostOverflowCapNeedsUserReset);
     applyGoalTransitionEffects(
       reloadGoalRuntimeEffects(previousGoalId, reconstructed),
       this.deps.transitionEffectHandlers,
