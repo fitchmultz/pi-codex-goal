@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.7.20 - 2026-12-11
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: upgrade Pi devDependencies to 1.9.1 (#162) ([065655f](https://github.com/fitchmultz/pi-codex-goal/commit/065655f4f9c09c9aea9cfcecc10f9a807228d158))
+
+### What's Changed
+
+- chore: upgrade Pi devDependencies to 1.9.1 by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/162
+- fix: saturate usage counters at MAX_SAFE_INTEGER and single-pass precompiled branch replay by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/163
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.19...v0.7.20
+
 ## 0.7.19 - 2026-12-10
 
 <!-- npm-release:unreleased:start -->
