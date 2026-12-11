@@ -3,7 +3,13 @@ import {
   mergeGoalTransitionEffects,
   type GoalTransitionEffect,
 } from "./goal-transition-effects.ts";
-import { cloneGoal, goalsEquivalent, statusAfterBudgetLimit, unixSeconds } from "./state.ts";
+import {
+  cloneGoal,
+  effectiveTokenBudget,
+  goalsEquivalent,
+  statusAfterBudgetLimit,
+  unixSeconds,
+} from "./state.ts";
 import type { GoalEntrySource, GoalStatus, ThreadGoal } from "./types.ts";
 
 export {
@@ -212,13 +218,14 @@ function requireNonDecreasingUsage(current: ThreadGoal, nextGoal: ThreadGoal, ki
 }
 
 function requireBudgetLimitedUsageAtOrOverBudget(nextGoal: ThreadGoal, kind: string): void {
-  if (nextGoal.tokenBudget === null) {
+  const limit = effectiveTokenBudget(nextGoal.tokenBudget);
+  if (limit === null) {
     throw transitionInvariantError(
       kind,
       "tokenBudget must be set when next status is budgetLimited",
     );
   }
-  if (nextGoal.usage.tokensUsed < nextGoal.tokenBudget) {
+  if (nextGoal.usage.tokensUsed < limit) {
     throw transitionInvariantError(
       kind,
       "usage.tokensUsed must be at or above tokenBudget when next status is budgetLimited",

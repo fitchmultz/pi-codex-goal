@@ -102,7 +102,7 @@ export function validateTokenBudget(
   return null;
 }
 
-const effectiveTokenBudget = (tokenBudget: number | null): number | null =>
+export const effectiveTokenBudget = (tokenBudget: number | null): number | null =>
   tokenBudget === null ? null : Math.min(tokenBudget, Number.MAX_SAFE_INTEGER);
 
 export function statusAfterBudgetLimit(
