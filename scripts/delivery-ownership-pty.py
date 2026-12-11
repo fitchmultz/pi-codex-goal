@@ -24,7 +24,7 @@ out = args.output.resolve()
 out.mkdir(parents=True, exist_ok=False)
 for name in ["home", "project", "agent"]:
     (out / name).mkdir()
-# Suppress Pi 1.9.1+'s one-time fullscreen Radius intro overlay so fresh isolated PTY runs reach the prompt.
+# Keep the isolated fullscreen probe clear of the Radius intro on hosts that still show it (Pi 1.9.1).
 (out / "agent" / "settings.json").write_text(json.dumps({"radiusIntroShown": True}) + "\n")
 trace = out / "events.jsonl"
 command = [str(args.node), str(args.host / "dist/bundle/cli.js"), "--offline", "--no-approve",
