@@ -436,6 +436,26 @@ nodeTest("goalWithLiveUsage saturates active time without changing persisted usa
   assert.equal(current.usage.activeSeconds, Number.MAX_SAFE_INTEGER - 1);
 });
 
+nodeTest(
+  "legacy token budgets above MAX_SAFE_INTEGER still transition to budgetLimited at the safe-int ceiling",
+  () => {
+    const created = createGoal(null, "legacy ceiling").goal;
+    assert.ok(created);
+    const legacy = {
+      ...created,
+      tokenBudget: Number.MAX_SAFE_INTEGER + 1,
+      usage: { tokensUsed: Number.MAX_SAFE_INTEGER - 1, activeSeconds: 0 },
+    };
+    const updated = applyUsage(legacy, 2, 0);
+    assert.equal(updated.changed, true);
+    assert.equal(updated.crossedBudget, true);
+    assert.ok(updated.goal);
+    assert.equal(updated.goal.status, "budgetLimited");
+    assert.equal(updated.goal.usage.tokensUsed, Number.MAX_SAFE_INTEGER);
+    assert.equal(updated.goal.tokenBudget, Number.MAX_SAFE_INTEGER + 1);
+  },
+);
+
 nodeTest("maximum goal objective length remains 8000 Unicode scalars in this package", () => {
   assert.equal(createGoal(null, "😀".repeat(8_000)).ok, true);
   assert.equal(createGoal(null, "😀".repeat(8_001)).ok, false);

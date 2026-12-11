@@ -102,12 +102,16 @@ export function validateTokenBudget(
   return null;
 }
 
+const effectiveTokenBudget = (tokenBudget: number | null): number | null =>
+  tokenBudget === null ? null : Math.min(tokenBudget, Number.MAX_SAFE_INTEGER);
+
 export function statusAfterBudgetLimit(
   status: GoalStatus,
   tokensUsed: number,
   tokenBudget: number | null,
 ): GoalStatus {
-  if (status === "active" && tokenBudget !== null && tokensUsed >= tokenBudget) {
+  const limit = effectiveTokenBudget(tokenBudget);
+  if (status === "active" && limit !== null && tokensUsed >= limit) {
     return "budgetLimited";
   }
   return status;
@@ -478,7 +482,8 @@ export function applyUsage(
   }
 
   const { tokenBudget } = current;
-  const wasUnderBudget = tokenBudget === null || current.usage.tokensUsed < tokenBudget;
+  const limit = effectiveTokenBudget(tokenBudget);
+  const wasUnderBudget = limit === null || current.usage.tokensUsed < limit;
   const goal = {
     ...current,
     usage: { ...current.usage, tokensUsed, activeSeconds },
