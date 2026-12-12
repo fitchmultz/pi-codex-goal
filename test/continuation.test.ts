@@ -971,6 +971,28 @@ nodeTest("provider-limit pauses schedule auto-resume", async () => {
   }
 });
 
+nodeTest("a shared ChatGPT rotation refusal schedules goal auto-resume", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    const harness = await createRuntimeHarness();
+    await harness.runCommand("ship it");
+    harness.clearSentMessages();
+
+    await emitPersistentAssistantError(
+      harness,
+      0,
+      "No usable ChatGPT subscription account for gpt-6-luna. ChatGPT rotation: openai reported a usage limit earlier and is not tried for ~1 min (/sub-rotate retry clears the refusal). Check /sub-status or run /sub-rotate retry. Usage: https://chatgpt.com/settings/usage",
+    );
+
+    assert.equal(harness.snapshot().goal?.status, "paused");
+    fireProviderLimitAutoResume();
+    assert.equal(harness.snapshot().goal?.status, "active");
+    assert.equal(harness.sentMessages.length, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
 nodeTest("provider-limit auto-resume retries instead of resuming while busy", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {

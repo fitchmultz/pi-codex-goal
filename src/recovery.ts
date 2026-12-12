@@ -76,13 +76,14 @@ export function isContextOverflowError(
 }
 
 export function isProviderLimitError(errorMessage?: string): boolean {
-  return /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded|billing/i.test(
-    errorMessage ?? "",
+  const message = errorMessage ?? "";
+  return (
+    /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded|billing/i.test(
+      message,
+    ) ||
+    // Rotation can decline to dispatch because another session recorded a refusal.
+    /\bChatGPT rotation: [^\r\n]*\breported a usage limit earlier\b/i.test(message)
   );
-}
-
-function isNonRetryableProviderLimitError(errorMessage: string): boolean {
-  return isProviderLimitError(errorMessage);
 }
 
 /**
@@ -97,7 +98,7 @@ export function isRetryableTransientError(errorMessage: string | undefined): boo
   if (isContextOverflowError(errorMessage)) {
     return false;
   }
-  if (isNonRetryableProviderLimitError(errorMessage)) {
+  if (isProviderLimitError(errorMessage)) {
     return false;
   }
   return isRetryableAssistantError(
