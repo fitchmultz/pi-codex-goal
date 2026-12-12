@@ -971,27 +971,42 @@ nodeTest("provider-limit pauses schedule auto-resume", async () => {
   }
 });
 
-nodeTest("a shared ChatGPT rotation refusal schedules goal auto-resume", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    harness.clearSentMessages();
+const rotationErrors = [
+  [
+    "shared provider refusal",
+    "No usable ChatGPT subscription account for gpt-6-luna. ChatGPT rotation: openai reported a usage limit earlier and is not tried for ~1 min (/sub-rotate retry clears the refusal). Check /sub-status or run /sub-rotate retry. Usage: https://chatgpt.com/settings/usage",
+    true,
+  ],
+  [
+    "shared CodexBar sample",
+    "No usable ChatGPT subscription account for gpt-6-luna. ChatGPT rotation: openai is depleted per CodexBar for up to ~1 min. Check /sub-status or run /sub-rotate retry. Usage: https://chatgpt.com/settings/usage",
+    true,
+  ],
+  [
+    "sign-in or model availability",
+    "No usable ChatGPT subscription account for gpt-6-luna. Check native model support and /login openai, /login chatgpt-secondary, or /login openai-codex; /sub-rotate retry retries blocked accounts. Usage: https://chatgpt.com/settings/usage",
+    false,
+  ],
+] as const;
 
-    await emitPersistentAssistantError(
-      harness,
-      0,
-      "No usable ChatGPT subscription account for gpt-6-luna. ChatGPT rotation: openai reported a usage limit earlier and is not tried for ~1 min (/sub-rotate retry clears the refusal). Check /sub-status or run /sub-rotate retry. Usage: https://chatgpt.com/settings/usage",
-    );
+for (const [source, message, resumes] of rotationErrors) {
+  nodeTest(`ChatGPT rotation goal recovery: ${source}`, async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const harness = await createRuntimeHarness();
+      await harness.runCommand("ship it");
+      harness.clearSentMessages();
+      await emitPersistentAssistantError(harness, 0, message);
 
-    assert.equal(harness.snapshot().goal?.status, "paused");
-    fireProviderLimitAutoResume();
-    assert.equal(harness.snapshot().goal?.status, "active");
-    assert.equal(harness.sentMessages.length, 1);
-  } finally {
-    mock.timers.reset();
-  }
-});
+      assert.equal(harness.snapshot().goal?.status, "paused");
+      fireProviderLimitAutoResume();
+      assert.equal(harness.snapshot().goal?.status, resumes ? "active" : "paused");
+      assert.equal(harness.sentMessages.length, resumes ? 1 : 0);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+}
 
 nodeTest("provider-limit auto-resume retries instead of resuming while busy", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });

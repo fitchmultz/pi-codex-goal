@@ -81,7 +81,11 @@ export function isProviderLimitError(errorMessage?: string): boolean {
     /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded|billing/i.test(
       message,
     ) ||
-    // Rotation can decline to dispatch because another session recorded a refusal.
+    // Rotation only adds this explanation to no-dispatch errors when quota blocks a route.
+    /^No usable (?:ChatGPT subscription|personal ChatGPT) account for [^\r\n]+\. ChatGPT rotation: /i.test(
+      message,
+    ) ||
+    // After dispatch, the explanation can also carry another account's shared refusal.
     /\bChatGPT rotation: [^\r\n]*\breported a usage limit earlier\b/i.test(message)
   );
 }
