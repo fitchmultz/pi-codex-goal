@@ -76,13 +76,16 @@ export function isContextOverflowError(
 }
 
 export function isProviderLimitError(errorMessage?: string): boolean {
-  return /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded|billing/i.test(
-    errorMessage ?? "",
+  const message = errorMessage ?? "";
+  return (
+    /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded|billing/i.test(
+      message,
+    ) ||
+    // A rotation explanation can report shared depletion with or without a provider error prefix.
+    /\bChatGPT rotation: [^\r\n]*\b(?:reported a usage limit earlier|is depleted per CodexBar)\b/i.test(
+      message,
+    )
   );
-}
-
-function isNonRetryableProviderLimitError(errorMessage: string): boolean {
-  return isProviderLimitError(errorMessage);
 }
 
 /**
@@ -97,7 +100,7 @@ export function isRetryableTransientError(errorMessage: string | undefined): boo
   if (isContextOverflowError(errorMessage)) {
     return false;
   }
-  if (isNonRetryableProviderLimitError(errorMessage)) {
+  if (isProviderLimitError(errorMessage)) {
     return false;
   }
   return isRetryableAssistantError(

@@ -971,6 +971,63 @@ nodeTest("provider-limit pauses schedule auto-resume", async () => {
   }
 });
 
+const workCatalogRejection =
+  "The requested model is not available in this workspace. ChatGPT rotation: openai-codex does not have access to the requested model";
+const workCatalogAdvice =
+  "Select a model your Work account can access or sign in with an account that has access.";
+
+const rotationErrors = [
+  [
+    "shared provider refusal",
+    "No usable ChatGPT subscription account for gpt-6-luna. ChatGPT rotation: openai reported a usage limit earlier and is not tried for ~1 min (/sub-rotate retry clears the refusal). Check /sub-status or run /sub-rotate retry. Usage: https://chatgpt.com/settings/usage",
+    true,
+  ],
+  [
+    "shared CodexBar sample",
+    "No usable ChatGPT subscription account for gpt-6-luna. ChatGPT rotation: openai is depleted per CodexBar for up to ~1 min. Check /sub-status or run /sub-rotate retry. Usage: https://chatgpt.com/settings/usage",
+    true,
+  ],
+  [
+    "sign-in or model availability",
+    "No usable ChatGPT subscription account for gpt-6-luna. Check native model support and /login openai, /login chatgpt-secondary, or /login openai-codex; /sub-rotate retry retries blocked accounts. Usage: https://chatgpt.com/settings/usage",
+    false,
+  ],
+  [
+    "Work model rejection with a shared provider refusal",
+    `${workCatalogRejection}; openai reported a usage limit earlier and is not tried for ~1 min (/sub-rotate retry clears the refusal). Check /sub-status or run /sub-rotate retry.`,
+    true,
+  ],
+  [
+    "Work model rejection with a shared CodexBar sample",
+    `${workCatalogRejection}; openai is depleted per CodexBar for up to ~1 min. ${workCatalogAdvice}`,
+    true,
+  ],
+  [
+    "Work model rejection without depletion",
+    `${workCatalogRejection}. ${workCatalogAdvice}`,
+    false,
+  ],
+] as const;
+
+for (const [source, message, resumes] of rotationErrors) {
+  nodeTest(`ChatGPT rotation goal recovery: ${source}`, async () => {
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      const harness = await createRuntimeHarness();
+      await harness.runCommand("ship it");
+      harness.clearSentMessages();
+      await emitPersistentAssistantError(harness, 0, message);
+
+      assert.equal(harness.snapshot().goal?.status, "paused");
+      fireProviderLimitAutoResume();
+      assert.equal(harness.snapshot().goal?.status, resumes ? "active" : "paused");
+      assert.equal(harness.sentMessages.length, resumes ? 1 : 0);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+}
+
 nodeTest("provider-limit auto-resume retries instead of resuming while busy", async () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
