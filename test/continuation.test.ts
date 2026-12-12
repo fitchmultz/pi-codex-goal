@@ -971,6 +971,11 @@ nodeTest("provider-limit pauses schedule auto-resume", async () => {
   }
 });
 
+const workCatalogRejection =
+  "The requested model is not available in this workspace. ChatGPT rotation: openai-codex does not have access to the requested model";
+const workCatalogAdvice =
+  "Select a model your Work account can access or sign in with an account that has access.";
+
 const rotationErrors = [
   [
     "shared provider refusal",
@@ -985,6 +990,21 @@ const rotationErrors = [
   [
     "sign-in or model availability",
     "No usable ChatGPT subscription account for gpt-6-luna. Check native model support and /login openai, /login chatgpt-secondary, or /login openai-codex; /sub-rotate retry retries blocked accounts. Usage: https://chatgpt.com/settings/usage",
+    false,
+  ],
+  [
+    "Work model rejection with a shared provider refusal",
+    `${workCatalogRejection}; openai reported a usage limit earlier and is not tried for ~1 min (/sub-rotate retry clears the refusal). Check /sub-status or run /sub-rotate retry.`,
+    true,
+  ],
+  [
+    "Work model rejection with a shared CodexBar sample",
+    `${workCatalogRejection}; openai is depleted per CodexBar for up to ~1 min. ${workCatalogAdvice}`,
+    true,
+  ],
+  [
+    "Work model rejection without depletion",
+    `${workCatalogRejection}. ${workCatalogAdvice}`,
     false,
   ],
 ] as const;
