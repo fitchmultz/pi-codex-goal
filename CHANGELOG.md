@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.7.22 - 2026-12-12
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore: upgrade Pi devDependencies to 1.10.0 (PEA-246) (#165) ([1895531](https://github.com/fitchmultz/pi-codex-goal/commit/189553162138e76ee3b8bbdb1637831230d6e072))
+
+### What's Changed
+
+- Test against Pi 1.10.0 (PEA-246) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/165
+- Resume goals paused by a shared ChatGPT usage limit by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/166
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.21...v0.7.22
+
 ## 0.7.21 - 2026-12-11
 
 <!-- npm-release:unreleased:start -->
