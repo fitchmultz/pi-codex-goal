@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.7.23 - 2026-12-15
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- docs: explain goal controls and map session state for agents (#167) ([21546c1](https://github.com/fitchmultz/pi-codex-goal/commit/21546c18b5add6fd1d179f7180d2044177bca0c3))
+
+### What's Changed
+
+- docs: polish goal README for clarity and add state-machine map in AGENTS.md by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/167
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.22...v0.7.23
+
 ## 0.7.22 - 2026-12-12
 
 <!-- npm-release:unreleased:start -->
