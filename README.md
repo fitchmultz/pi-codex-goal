@@ -1,80 +1,58 @@
 # pi-codex-goal
 
-pi-codex-goal adds a persistent goal to [Pi](https://github.com/earendil-works/pi). The extension prompts Pi to continue an active goal across turns.
+Give [Pi](https://pi.dev) a goal and it keeps working across turns. You can pause the work, close Pi and pick up where you left off in the same session.
 
 ![Goal flow: create a task, work in Pi, save session state, and stop at completion, pause, a blocker, or a token limit.](https://raw.githubusercontent.com/fitchmultz/pi-codex-goal/main/.github/readme/goal-workflow.png)
 
-## Install and start
+## Set your first goal
 
-Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
-
-Check the [Node.js and Pi requirements](https://github.com/fitchmultz/pi-codex-goal/blob/main/docs/reference.md#installation-options) before installing. The extension supports official Pi releases and the [fitchmultz Pi fork](https://github.com/fitchmultz/pi).
+Use Pi 1.9 or later (official Pi or [Fitch Pi](https://github.com/fitchmultz/pi)) and Node.js 24.22.3+ on the 24.x line or 26.13.1+.
 
 ```sh
 pi install npm:pi-codex-goal
 pi
 ```
 
-Run `/reload` if Pi is already open. Enter a task in the Pi editor:
+If Pi is already open, run `/reload`. Then try this prompt:
 
 ```text
 /create-goal Add CSV export to the reports page. Test the export. Document its use.
 ```
 
-`/create-goal` expands your task into an objective with completion checks. The new goal replaces the old one. Include every requirement you want to keep.
+`/create-goal` asks Pi to turn the task into a goal with completion checks. **It replaces the previous goal**, so include any requirements you want to keep.
 
-## Goal controls
+To use your own exact wording, type `/goal <objective>` instead. Pi asks before replacing an unfinished goal this way.
 
-| Command               | Action                                                              |
-| --------------------- | ------------------------------------------------------------------- |
-| `/goal`               | Show the objective, status, token budget, usage, and active time.   |
-| `/goal <objective>`   | Set the exact objective. Confirm replacement of an unfinished goal. |
-| `/goal pause`         | Pause an active or waiting goal.                                    |
-| `/goal resume`        | Continue a paused, blocked, or waiting goal.                        |
-| `/goal resume cancel` | Cancel a scheduled provider-limit retry.                            |
-| `/goal copy`          | Copy the objective to the system clipboard.                         |
-| `/goal clear`         | Remove the current goal.                                            |
+## Control the work
 
-Press Esc to stop the current assistant turn and pause its active goal.
+The line below the editor shows the current goal. Run `/goal` to see the full objective, status, active time and token usage.
 
-Goal-generated follow-ups are hidden custom messages, not editable user input. Alt+Up restores only genuine queued user text, never automated Goal instructions. Use the commands above to pause, resume or replace automated work. Genuine input, image attachments and existing editor drafts keep Pi's native editing behavior.
+- `/goal pause` stops automatic follow-ups. Press Esc to interrupt the current turn and pause the goal.
+- `/goal resume` continues a paused, waiting or blocked goal.
+- `/goal resume cancel` cancels a scheduled retry after a provider usage limit.
+- `/goal copy` copies the objective. `/goal clear` removes the goal.
 
-A blocked goal needs input or external work. Run `/goal` to read the reason. Resolve the dependency. Run `/goal resume`.
+If Pi stops before finishing, check `/goal` for the reason:
 
-For background jobs that deliver their own result messages, the agent can set the goal to `waiting` with a reason naming the work. Waiting stops hidden continuations and active-time accounting without polling. New user input, steering, or another extension's result automatically reactivates the goal; `/goal resume` also works. `/goal pause` keeps it paused even when a result arrives.
+- **Waiting:** a background job will report back. Its result or your next message restarts work unless you pause the goal.
+- **Blocked:** Pi needs your help or an external change. Resolve the blocker, then run `/goal resume`.
 
-Completed goals stay complete. Create a new goal for more work.
+A completed goal stays complete. Start a new one for additional work.
 
-## Limits and cost
+## Cost and recovery
 
-Active goals cause extra model calls. Use `/goal pause` to stop automatic continuation.
+Goals run without a token limit unless you set one. Each follow-up can incur model charges. To set a budget, include it in your `/create-goal` request. The default minimum is 500,000 tokens. Automatic follow-ups stop at the limit. The count includes assistant input and output, not cached tokens or separate maintenance calls.
 
-New goals have no token limit. Ask the agent to set `token_budget` through `create_goal` to limit a goal. The default minimum is 500,000 tokens. The goal stops automatic continuation when it reaches the budget.
+Pi saves the goal through reloads, forks, history navigation and compaction. If Pi runs out of context and can't recover, reduce the context or switch models, send a message, then run `/goal resume`.
 
-Goal tokens count assistant input and output. This count excludes provider cache accounting and host maintenance costs. It does not show total provider charges.
+For headless use, ask the agent to use `create_goal`, `get_goal` and `update_goal`. Running `pi -p '/goal …'` can change the saved goal but exit before the work finishes.
 
-## Sessions and recovery
+## Compatibility
 
-The goal survives resume, reload, fork, tree navigation, and compaction. The Pi footer shows goal status and usage when a UI is available. In the terminal UI, a separate line below the editor shows the unfinished goal's status and objective. Long or multiline objectives are condensed to one truncated line; run `/goal` for the full text. Completing or clearing the goal hides this line.
+Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
 
-Pi controls compaction. The extension uses bounded retries for transient provider errors. Recognized provider usage limits can schedule an automatic retry.
+## More docs
 
-Automated Goal follow-ups do not reset exhausted native context-overflow recovery. Goal pauses with an explanation instead of forcing another attempt. Reduce context or switch models, send a genuine user message to get native user recovery, then run `/goal resume`.
-
-## Headless use
-
-Ask the agent to use `create_goal`, `get_goal`, and `update_goal` for headless runs.
-
-`pi -p '/goal …'` runs the command and can change saved goals. Print mode can exit before the goal turn finishes and leave the goal paused.
-
-## Details
-
-Read the [reference](https://github.com/fitchmultz/pi-codex-goal/blob/main/docs/reference.md) for installation options, budget policy, tools, and recovery.
-
-Read the [development guide](https://github.com/fitchmultz/pi-codex-goal/blob/main/docs/development.md) for checks, compatibility qualification, smoke tests, and releases.
-
-See the [changelog](CHANGELOG.md) for version history. Report problems in [Issues](https://github.com/fitchmultz/pi-codex-goal/issues).
-
-## License
-
-[Mitch Fultz](https://github.com/fitchmultz) publishes this project under the [MIT license](LICENSE).
+- [Installation, budgets, tools and recovery](https://github.com/fitchmultz/pi-codex-goal/blob/main/docs/reference.md)
+- [Development and release checks](https://github.com/fitchmultz/pi-codex-goal/blob/main/docs/development.md) · [Changelog](https://github.com/fitchmultz/pi-codex-goal/blob/main/CHANGELOG.md) · [MIT license](https://github.com/fitchmultz/pi-codex-goal/blob/main/LICENSE)
+- **For AI agents:** see [AGENTS.md](https://github.com/fitchmultz/pi-codex-goal/blob/main/AGENTS.md) for the architecture map, invariants, and verification commands.
