@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.7.24 - 2026-12-16
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Test goal delivery across both native queue behaviors (#168) ([c92abac](https://github.com/fitchmultz/pi-codex-goal/commit/c92abac495c7dac60f74f53714668508babcf9c9))
+
+### What's Changed
+
+- Test goal delivery across both native queue behaviors by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/168
+- refactor: retire pre-0.7.23 shims, split static/runtime lanes with coverage reuse, and split lifecycle tests by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/169
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.23...v0.7.24
+
 ## 0.7.23 - 2026-12-15
 
 <!-- npm-release:unreleased:start -->
