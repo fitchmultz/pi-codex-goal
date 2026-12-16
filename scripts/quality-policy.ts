@@ -619,11 +619,6 @@ export function checkPolicy(root: string): void {
   );
 }
 
-const entry = process.argv[1];
-if (
-  entry !== undefined &&
-  existsSync(entry) &&
-  realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry)
-) {
+if (import.meta.main) {
   checkPolicy(ROOT);
 }

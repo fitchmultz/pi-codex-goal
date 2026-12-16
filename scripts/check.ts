@@ -1,6 +1,4 @@
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 export const STATIC_CHECKS: readonly string[] = [
   "format:check",
@@ -40,7 +38,7 @@ function runCheck(name: string, npm: string): Promise<number> {
   });
 }
 
-if (fileURLToPath(import.meta.url) === resolve(process.argv[1] ?? "")) {
+if (import.meta.main) {
   const npm = process.env.npm_execpath;
   if (npm === undefined) {
     throw new Error("Run through npm run check so every gate uses the selected npm version.");
