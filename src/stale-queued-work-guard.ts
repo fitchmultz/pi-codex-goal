@@ -20,10 +20,9 @@ export interface StaleQueuedWorkGuard {
   lifecycleKind: () => StaleQueuedWorkLifecycleKind;
   isBlockingContinuation: () => boolean;
   noteRunnableWorkStarted: () => void;
-  noteStaleWorkStarted: (goalId: string) => void;
+  noteStaleWorkStarted: (deliveryId: string) => void;
   planContextAbort: (currentTurnIndex: number | null) => StaleQueuedWorkPlan | null;
   planUserInputClearAbort: () => StaleQueuedWorkPlan;
-  planExtensionContinuationClearAbort: () => StaleQueuedWorkPlan;
   planBeforeAgentStartClearAbort: () => StaleQueuedWorkPlan;
   planTurnStart: () => StaleQueuedWorkPlan;
   planToolExecutionEnd: () => StaleQueuedWorkPlan;
@@ -62,8 +61,8 @@ export function createStaleQueuedWorkGuard(): StaleQueuedWorkGuard {
       dispatch({ type: "runnableWorkStarted" });
     },
 
-    noteStaleWorkStarted(goalId: string): void {
-      dispatch({ type: "staleWorkStarted", goalId });
+    noteStaleWorkStarted(deliveryId: string): void {
+      dispatch({ type: "staleWorkStarted", deliveryId });
     },
 
     planContextAbort(currentTurnIndex: number | null): StaleQueuedWorkPlan | null {
@@ -72,10 +71,6 @@ export function createStaleQueuedWorkGuard(): StaleQueuedWorkGuard {
 
     planUserInputClearAbort(): StaleQueuedWorkPlan {
       return plan({ type: "userInputClearAbort" });
-    },
-
-    planExtensionContinuationClearAbort(): StaleQueuedWorkPlan {
-      return plan({ type: "extensionContinuationClearAbort" });
     },
 
     planBeforeAgentStartClearAbort(): StaleQueuedWorkPlan {

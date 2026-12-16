@@ -24,9 +24,7 @@ function isGoalControlMessage(message: unknown): boolean {
   const { details } = message;
   return (
     typeof details.goalId === "string" &&
-    (details.kind === "continuation" ||
-      details.kind === "superseded_continuation" ||
-      details.kind === "stale_continuation")
+    (details.kind === "continuation" || details.kind === "stale_continuation")
   );
 }
 

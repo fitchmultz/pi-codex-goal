@@ -49,14 +49,12 @@ for (const action of [
         await h.runCommand("clear");
       }
       h.sentMessages.length = 0;
-      h.sentUserMessages.length = 0;
       await h.runCommand(
         action === "resume" || action === "reload-resume" ? "resume" : "Replacement objective",
       );
       assert.equal(h.snapshot().goal?.status, "paused");
       assert.equal(reconstructHostOverflowCapNeedsUserReset(h.entries), true);
       assert.equal(h.sentMessages.length, 0);
-      assert.equal(h.sentUserMessages.length, 0);
       assert.match(h.footerStatuses.at(-1) ?? "", /genuine user message/);
 
       // Genuine native user delivery, not command text or automation, clears the persisted requirement.
@@ -71,7 +69,6 @@ for (const action of [
       assert.equal(reconstructHostOverflowCapNeedsUserReset(h.entries), false);
       await h.runCommand("resume");
       assert.equal(h.snapshot().goal?.status, "active");
-      assert.equal(h.sentUserMessages.length, 0);
       assert.equal(h.sentMessages.length, 1);
       assert.equal(h.sentMessages[0]?.message.customType, "pi-codex-goal");
     },

@@ -5,12 +5,24 @@ on:
   workflow_dispatch:
   workflow_call:
     inputs:
+      automation-ref:
+        description: Optional override for the automation commit; blank resolves @main
+        type: string
+        default: ""
+      source-ref:
+        description: Exact candidate commit; blank uses the caller commit
+        type: string
+        default: ""
       official-version:
         description: Official stable version resolved for this run; blank resolves latest
         type: string
         default: ""
       fork-ref:
         description: Maintained fork commit resolved for this run; blank resolves main
+        type: string
+        default: ""
+      fork-artifact:
+        description: Prepared fork package from this workflow run, instead of building it again
         type: string
         default: ""
 
@@ -25,6 +37,7 @@ jobs:
   resolve:
     uses: fitchmultz/.github/.github/workflows/resolve-hosts.yml@main
     with:
+      automation-ref: ${{ inputs.automation-ref }}
       official-version: ${{ inputs.official-version }}
       fork-ref: ${{ inputs.fork-ref }}
 
@@ -32,96 +45,78 @@ jobs:
     needs: resolve
     uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main
     with:
+      automation-ref: ${{ needs.resolve.outputs.automation-ref }}
       repository: fitchmultz/pi-codex-goal
-      source-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      source-ref: ${{ inputs.source-ref || github.sha }}
       official-version: ${{ needs.resolve.outputs.official-version }}
       fork-ref: ${{ needs.resolve.outputs.fork-ref }}
+      fork-artifact: ${{ inputs.fork-artifact }}
 
   compatibility:
-    needs: resolve
+    needs: [resolve, fleet]
     if: ${{ !cancelled() }}
     name: compatibility / compatibility
     runs-on: ubuntu-latest
     env:
       npm_config_cache: ${{ github.workspace }}/.npm-cache
     steps:
-      - name: Require resolved latest hosts
+      - name: Require resolved latest hosts and fleet qualification
         env:
           RESOLVE: ${{ needs.resolve.result }}
-        run: test "$RESOLVE" = success
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          FLEET: ${{ needs.fleet.result }}
+        run: test "$RESOLVE" = success && test "$FLEET" = success
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: fitchmultz/.github
           ref: ${{ needs.resolve.outputs.automation-ref }}
           path: automation
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.source-ref || github.sha }}
           path: extension
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        id: source
+        run: |
+          echo "sha=$(git -C extension rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git -C extension rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24.22.3"
+          check-latest: true
           package-manager-cache: false
-      - name: Use the reviewed npm version
-        run: npm install --global "$(jq -r '.packageManager' automation/package.json)"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        id: fork
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        name: Use the reviewed npm version
+        run: |
+          PM="$(jq -r '.packageManager' automation/package.json)"
+          npm exec --yes --package="$PM" -- npm install --global "$PM"
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          repository: fitchmultz/pi
-          ref: ${{ needs.resolve.outputs.fork-ref }}
-          path: fork
-          persist-credentials: false
-      - name: Use the extension npm version
-        run: npm install --global "$(jq -r '.packageManager' extension/package.json)"
-      - name: Qualify official Pi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          OFFICIAL_VERSION: ${{ needs.resolve.outputs.official-version }}
-        run: |
-          node automation/scripts/qualify.mjs --repo pi-codex-goal --source "$GITHUB_WORKSPACE/extension" \
-            --host official --target "$OFFICIAL_VERSION" --output "$RUNNER_TEMP/official-evidence"
-      - name: Use the reviewed npm version for the fork build
-        run: npm install --global "$(jq -r '.packageManager' automation/package.json)"
-      - name: Build fork once
-        working-directory: fork
-        env:
-          FORK_REF: ${{ steps.fork.outputs.commit }}
-          PI_OFFLINE: "1"
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run hydrate:model-data
-          git diff --exit-code
-          npm run build:offline
-          node ../automation/scripts/pack-fork.mjs . "$RUNNER_TEMP/fork-package" "$FORK_REF"
-          git diff --exit-code
-      - name: Use the extension npm version
-        run: npm install --global "$(jq -r '.packageManager' extension/package.json)"
-      - name: Qualify fork Pi
-        env:
-          PI_COMPAT_FORK_REF: ${{ steps.fork.outputs.commit }}
-        run: |
-          node automation/scripts/qualify.mjs --repo pi-codex-goal --source "$GITHUB_WORKSPACE/extension" \
-            --host fork --target "$RUNNER_TEMP/fork-package" --output "$RUNNER_TEMP/fork-evidence"
+          name: fork-host-${{ needs.resolve.outputs.fork-ref }}
+          path: ${{ runner.temp }}/fork-package
       - name: Qualify the pull-request tarball's native delivery behavior
-        if: github.event_name == 'pull_request'
+        id: delivery
+        if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
         env:
           GH_TOKEN: ${{ github.token }}
           OFFICIAL_VERSION: ${{ needs.resolve.outputs.official-version }}
-          FORK_REF: ${{ steps.fork.outputs.commit }}
+          FORK_REF: ${{ needs.resolve.outputs.fork-ref }}
         run: |
           node extension/scripts/pr-delivery-candidate.ts \
             --automation "$GITHUB_WORKSPACE/automation" --fork-artifact "$RUNNER_TEMP/fork-package" \
             --source-ref "$(git -C extension rev-parse HEAD)" --official-version "$OFFICIAL_VERSION" \
             --fork-ref "$FORK_REF" --output "$RUNNER_TEMP/goal-pr-evidence"
       - name: Retain qualification evidence
-        if: always()
+        if: ${{ always() && (steps.delivery.outcome == 'success' || steps.delivery.outcome == 'failure') }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: host-qualification
           path: |
-            ${{ runner.temp }}/official-evidence
-            ${{ runner.temp }}/fork-evidence
             ${{ runner.temp }}/goal-pr-evidence/report.json
             ${{ runner.temp }}/goal-pr-evidence/*.log
             ${{ runner.temp }}/goal-pr-evidence/*/identity
@@ -131,3 +126,39 @@ jobs:
             ${{ runner.temp }}/goal-pr-evidence/*/fullscreen
           if-no-files-found: error
           retention-days: 3
+      - name: Record the qualified pull request tree and resolved hosts
+        id: receipt
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.delivery.outcome == 'success' }}
+        env:
+          TESTED_SHA: ${{ steps.source.outputs.sha }}
+          TESTED_TREE: ${{ steps.source.outputs.tree }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          OFFICIAL_VERSION: ${{ needs.resolve.outputs.official-version }}
+          FORK_REF: ${{ needs.resolve.outputs.fork-ref }}
+          AUTOMATION_REF: ${{ needs.resolve.outputs.automation-ref }}
+        run: |
+          lanes="$(node --input-type=module -e '
+            import { fleetLanes, readJson } from "./automation/scripts/common.mjs";
+            const entry = readJson("./automation/fleet.json").find((item) => item.repo === "pi-codex-goal");
+            if (!entry) throw new Error("Missing pi-codex-goal in fleet.json");
+            process.stdout.write(JSON.stringify(fleetLanes(entry).map(({ os, host, node }) => ({ os, host, node }))));
+          ')"
+          jq -n --argjson lanes "$lanes" '{
+            testedSha: env.TESTED_SHA,
+            testedTree: env.TESTED_TREE,
+            prHead: env.PR_HEAD,
+            prBase: env.PR_BASE,
+            officialVersion: env.OFFICIAL_VERSION,
+            forkRef: env.FORK_REF,
+            automationRef: env.AUTOMATION_REF,
+            lanes: $lanes,
+            extra: {}
+          }' > qualification-receipt.json
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ !cancelled() && steps.receipt.outcome == 'success' }}
+        with:
+          name: qualification-receipt
+          path: qualification-receipt.json
+          if-no-files-found: error
+          retention-days: 14

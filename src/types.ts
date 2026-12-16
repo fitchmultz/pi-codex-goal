@@ -13,9 +13,10 @@ export function saturatingAddNonNegativeSafeInt(a: number, b: number): number {
   return Math.min(Number.MAX_SAFE_INTEGER, nonNegativeInteger(a) + nonNegativeInteger(b));
 }
 
-// Legacy pre-#87 version-1 goals could store positive integer budgets above MAX_SAFE_INTEGER;
-// new goals are still bounded by validateTokenBudget().
-const persistedTokenBudgetSchema = Type.Integer({ minimum: 0 });
+const persistedTokenBudgetSchema = Type.Integer({
+  minimum: 1,
+  maximum: Number.MAX_SAFE_INTEGER,
+});
 export const goalUsageSchema = Type.Object({
   tokensUsed: nonNegativeSafeIntSchema,
   activeSeconds: nonNegativeSafeIntSchema,
@@ -58,13 +59,11 @@ const goalEntrySourceSchema = Type.Union([
 export type GoalEntrySource = Static<typeof goalEntrySourceSchema>;
 
 const journalEntryFields = { version: Type.Literal(1), at: Type.Number() };
-// Older set and clear entries may omit their source.
-const optionalGoalEntrySource = Type.Optional(goalEntrySourceSchema);
 export const goalCustomEntrySchema = Type.Union([
   Type.Object({
     ...journalEntryFields,
     kind: Type.Literal("set"),
-    source: optionalGoalEntrySource,
+    source: goalEntrySourceSchema,
     goal: threadGoalSchema,
   }),
   Type.Object({
@@ -79,7 +78,7 @@ export const goalCustomEntrySchema = Type.Union([
   Type.Object({
     ...journalEntryFields,
     kind: Type.Literal("clear"),
-    source: optionalGoalEntrySource,
+    source: goalEntrySourceSchema,
     clearedGoalId: Type.Union([Type.Null(), Type.String()]),
   }),
   Type.Object({

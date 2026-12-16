@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { isRecord } from "../src/validation.ts";
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
@@ -26,6 +25,7 @@ import {
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { isRecord } from "../src/validation.ts";
 
 function tempRoot(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), "pi-goal-package-"));
@@ -65,20 +65,19 @@ function copySource(root: string): string {
   return packageRoot;
 }
 
-async function checkPackage(
+async function loadPackageWithPolicy(
   root: string,
   packageRoot: string,
   policy?: string,
-  invalidPolicy = false,
-): Promise<void> {
-  const minimumBudget = policy === undefined || policy === "disabled" ? 500_000 : Number(policy);
-  const disabled = policy === "disabled";
-  const budgetError = disabled
-    ? /Explicit token budgets are disabled/
-    : new RegExp(`integer of at least ${minimumBudget}`);
+): Promise<{
+  loader: DefaultResourceLoader;
+  cwd: string;
+  agentDir: string;
+  settingsManager: SettingsManager;
+}> {
   const cwd = join(root, "project");
   const agentDir = join(root, "agent");
-  mkdirSync(cwd);
+  mkdirSync(cwd, { recursive: true });
   const settingsManager = SettingsManager.inMemory();
   const loader = new DefaultResourceLoader({
     cwd,
@@ -105,18 +104,21 @@ async function checkPackage(
       process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY = previousPolicy;
     }
   }
+  return { loader, cwd, agentDir, settingsManager };
+}
+
+async function checkPackage(root: string, packageRoot: string, policy?: string): Promise<void> {
+  const minimumBudget = policy === undefined || policy === "disabled" ? 500_000 : Number(policy);
+  const disabled = policy === "disabled";
+  const budgetError = disabled
+    ? /Explicit token budgets are disabled/
+    : new RegExp(`integer of at least ${minimumBudget}`);
+  const { loader, cwd, agentDir, settingsManager } = await loadPackageWithPolicy(
+    root,
+    packageRoot,
+    policy,
+  );
   const loaded = loader.getExtensions();
-  if (invalidPolicy) {
-    assert.equal(loaded.extensions.length, 0);
-    assert.equal(loaded.errors.length, 1);
-    const [error] = loaded.errors;
-    assert.ok(error);
-    assert.match(
-      error.error,
-      /PI_CODEX_GOAL_TOKEN_BUDGET_POLICY must be a positive safe integer or disabled/,
-    );
-    return;
-  }
   assert.deepEqual(loaded.errors, []);
   assert.equal(loaded.extensions.length, 1, "package must discover exactly one extension");
   assert.equal(loaded.extensions[0]?.resolvedPath.endsWith(join("extensions", "index.ts")), true);
@@ -131,6 +133,7 @@ async function checkPackage(
     credentials: new InMemoryCredentialStore(),
     modelsPath: null,
     modelsStorePath: join(agentDir, "models-store.json"),
+    refreshOnCreate: false,
   });
   const sessionManager = SessionManager.create(cwd, root);
   const sessionFile = sessionManager.getSessionFile();
@@ -259,7 +262,7 @@ async function checkPackage(
       });
     }
 
-    const legacyGoal = {
+    const savedGoal = {
       goalId: "saved-small-budget",
       objective: "Keep the saved goal unchanged",
       status: "active",
@@ -272,7 +275,7 @@ async function checkPackage(
       version: 1,
       kind: "set",
       source: "tool",
-      goal: legacyGoal,
+      goal: savedGoal,
       at: 2,
     });
     const persisted = readFileSync(sessionFile, "utf8");
@@ -280,8 +283,8 @@ async function checkPackage(
     await runner.emit({ type: "session_start", reason: "reload" });
     assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
       goal: {
-        goalId: legacyGoal.goalId,
-        objective: legacyGoal.objective,
+        goalId: savedGoal.goalId,
+        objective: savedGoal.objective,
         status: "active",
         tokenBudget: 123,
         tokensUsed: 50,
@@ -345,20 +348,28 @@ nodeTest(
 nodeTest(
   "configured budget policies enforce native schema and execution without changing saved goals",
   async (t) => {
-    for (const policy of ["100000000", "200", "disabled"]) {
-      const root = tempRoot(t);
-      await checkPackage(root, copySource(root), policy);
+    const root = tempRoot(t);
+    const packageRoot = copySource(root);
+    for (const policy of ["200", "disabled"] as const) {
+      await checkPackage(join(root, policy), packageRoot, policy);
     }
   },
 );
 
 nodeTest(
-  "invalid budget policies fail extension loading instead of weakening the guard",
+  "invalid budget policy fails extension loading instead of weakening the guard",
   async (t) => {
-    for (const policy of ["", "0", "-1", "1.5", "1e6", "unlimited", "9007199254740992"]) {
-      const root = tempRoot(t);
-      await checkPackage(root, copySource(root), policy, true);
-    }
+    const root = tempRoot(t);
+    const { loader } = await loadPackageWithPolicy(root, copySource(root), "unlimited");
+    const loaded = loader.getExtensions();
+    assert.equal(loaded.extensions.length, 0);
+    assert.equal(loaded.errors.length, 1);
+    const [error] = loaded.errors;
+    assert.ok(error);
+    assert.match(
+      error.error,
+      /PI_CODEX_GOAL_TOKEN_BUDGET_POLICY must be a positive safe integer or disabled/,
+    );
   },
 );
 

@@ -23,9 +23,12 @@ nodeTest(
       { message: "ctx.runInBackground is not implemented in this test harness." },
     );
 
+    assert.throws(() => context.compact(), {
+      message: "ctx.compact is not used by pi-codex-goal.",
+    });
+
     assert.equal(workStarted, false);
     assert.deepEqual(harness.entries, []);
     assert.deepEqual(harness.sentMessages, []);
-    assert.deepEqual(harness.sentUserMessages, []);
   },
 );

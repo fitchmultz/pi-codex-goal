@@ -78,7 +78,7 @@ export async function givenPendingTransientRecovery(
 }
 
 export async function givenPendingOverflowRecovery(objective = "ship it"): Promise<RuntimeHarness> {
-  const harness = await createRuntimeHarness({ compactBehavior: "unavailable" });
+  const harness = await createRuntimeHarness();
   await harness.runCommand(objective);
   harness.clearSentMessages();
   harness.footerStatuses.length = 0;
@@ -116,10 +116,7 @@ export async function emitPendingRecoveryShutdown(
 export async function givenPendingRecoveryWithStaleQueuedAbort(
   kind: "overflow" | "transient",
 ): Promise<{ harness: RuntimeHarness }> {
-  const harness =
-    kind === "overflow"
-      ? await createRuntimeHarness({ compactBehavior: "unavailable" })
-      : await createRuntimeHarness();
+  const harness = await createRuntimeHarness();
 
   await harness.runCommand("old goal");
   const oldQueued = harness.sentMessages[0];
@@ -158,7 +155,6 @@ export async function replaceGoalAfterOverflowPause(
   assert.ok(previousGoal);
 
   harness.clearSentMessages();
-  harness.clearSentUserMessages();
   await harness.runCommand(replacementObjective);
   const goal = harness.snapshot().goal;
   assert.ok(goal);

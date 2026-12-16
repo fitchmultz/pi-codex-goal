@@ -30,7 +30,7 @@ const guardTransitionCases: GuardTransitionCase[] = [
   },
   {
     label: "stale-only observation aborts and blocks continuation",
-    steps: [(guard) => guard.noteStaleWorkStarted("goal-1")],
+    steps: [(guard) => guard.noteStaleWorkStarted("delivery-1")],
     act: (guard) => {
       const plan = guard.planContextAbort(1);
       return plan === null ? null : { skip: plan.skip, effects: effectTypes(plan) };
@@ -41,7 +41,7 @@ const guardTransitionCases: GuardTransitionCase[] = [
   {
     label: "mixed stale and runnable observation returns to pending cleanup",
     steps: [
-      (guard) => guard.noteStaleWorkStarted("goal-1"),
+      (guard) => guard.noteStaleWorkStarted("delivery-1"),
       (guard) => guard.planContextAbort(1),
       (guard) => guard.planUserInputClearAbort(),
       (guard) => guard.noteRunnableWorkStarted(),
@@ -56,7 +56,7 @@ const guardTransitionCases: GuardTransitionCase[] = [
   {
     label: "released stale turn_end consumes pending terminal cleanup",
     steps: [
-      (guard) => guard.noteStaleWorkStarted("goal-1"),
+      (guard) => guard.noteStaleWorkStarted("delivery-1"),
       (guard) => guard.planContextAbort(1),
       (guard) => guard.planUserInputClearAbort(),
     ],
@@ -83,7 +83,7 @@ for (const testCase of guardTransitionCases) {
 
 nodeTest("idle -> observingTurn when stale work is noted", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
 
   assert.equal(guard.lifecycleKind(), "observingTurn");
 });
@@ -98,7 +98,7 @@ nodeTest("idle -> observingTurn when runnable work is noted", () => {
 
 nodeTest("observingTurn: mixed stale and current work does not abort", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("stale-goal");
+  guard.noteStaleWorkStarted("stale-delivery");
   guard.noteRunnableWorkStarted();
 
   assert.equal(guard.planContextAbort(0), null);
@@ -108,7 +108,7 @@ nodeTest("observingTurn: mixed stale and current work does not abort", () => {
 
 nodeTest("observingTurn -> idle on turn_start clears observation", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
   guard.noteRunnableWorkStarted();
 
   const plan = guard.planTurnStart();
@@ -118,7 +118,7 @@ nodeTest("observingTurn -> idle on turn_start clears observation", () => {
 
 nodeTest("observingTurn -> abortingTurn on context abort with stale-only work", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
   assert.equal(guard.lifecycleKind(), "observingTurn");
 
   const plan = guard.planContextAbort(2);
@@ -130,7 +130,7 @@ nodeTest("observingTurn -> abortingTurn on context abort with stale-only work", 
 
 nodeTest("planTurnStart clears aborting turn without refreshUi", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
   guard.planContextAbort(4);
 
   const plan = guard.planTurnStart();
@@ -147,7 +147,7 @@ nodeTest("planTurnStart is a no-op when idle", () => {
 
 nodeTest("abortingTurn skips tool execution and compaction handlers", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
   guard.planContextAbort(0);
 
   for (const plan of [
@@ -162,7 +162,7 @@ nodeTest("abortingTurn skips tool execution and compaction handlers", () => {
 
 nodeTest("planSessionShutdown clears aborting state", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
   guard.planContextAbort(0);
 
   const plan = guard.planSessionShutdown();
@@ -170,21 +170,12 @@ nodeTest("planSessionShutdown clears aborting state", () => {
   assert.equal(guard.lifecycleKind(), "idle");
 });
 
-nodeTest("planExtensionContinuationClearAbort applies clearAccounting only", () => {
+nodeTest("planBeforeAgentStartClearAbort releases aborting turn with clearAccounting only", () => {
   const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
-  guard.planContextAbort(2);
-
-  const plan = guard.planExtensionContinuationClearAbort();
-  assert.deepEqual(effectTypes(plan), ["clearAccounting"]);
-  assert.equal(guard.lifecycleKind(), "awaitingTerminalCleanup");
-});
-
-nodeTest("planBeforeAgentStartClearAbort matches extension clear", () => {
-  const guard = createStaleQueuedWorkGuard();
-  guard.noteStaleWorkStarted("goal-1");
+  guard.noteStaleWorkStarted("delivery-1");
   guard.planContextAbort(2);
 
   const plan = guard.planBeforeAgentStartClearAbort();
   assert.deepEqual(effectTypes(plan), ["clearAccounting"]);
+  assert.equal(guard.lifecycleKind(), "awaitingTerminalCleanup");
 });

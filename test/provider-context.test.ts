@@ -9,12 +9,12 @@ import {
 import {
   assistantMessage,
   createRuntimeHarness,
-  userBeforeAgentStartEvent,
   emitProviderContext,
   emitQueuedTurnThroughContext,
   goalCustomContextMessage,
   goalUserContextMessage,
   queuedCustomMessage,
+  userBeforeAgentStartEvent,
 } from "./support/runtime-harness.ts";
 
 nodeTest("provider context leaves every active-goal continuation verbatim", async () => {
@@ -97,92 +97,50 @@ nodeTest(
 );
 
 nodeTest(
-  "active provider-context user marker without passthrough binding remains verbatim",
+  "pasted continuation marker input across interactive, rpc, and extension sources is never swallowed",
   async () => {
     const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     const goal = harness.snapshot().goal;
     assert.ok(goal);
+    const markerPrompt = `<pi_goal_continuation goal_id="${goal.goalId}">${continuationPrompt(goal)}</pi_goal_continuation>`;
 
-    const userPrompt = continuationPrompt(goal);
-    const userMessage = goalUserContextMessage(userPrompt, 1);
-
-    const contextResults = await emitProviderContext(harness, [userMessage]);
-
-    assert.equal(contextResults[0], undefined);
-    assert.match(userPrompt, /<untrusted_objective>/);
-  },
-);
-
-for (const source of ["interactive", "rpc"] as const) {
-  nodeTest(
-    `active goal pasted continuation marker from ${source} survives provider context`,
-    async () => {
-      const harness = await createRuntimeHarness();
-      await harness.runCommand("ship it");
-      const goal = harness.snapshot().goal;
-      assert.ok(goal);
-      const queued = harness.sentMessages[0];
-      assert.ok(queued);
-      const prompt = queued.message.content;
-      if (typeof prompt !== "string") {
-        assert.fail("Expected queued goal message content to be a string.");
-      }
-
-      await harness.emit("input", {
+    for (const [index, source] of (["interactive", "rpc", "extension"] as const).entries()) {
+      const inputResults = await harness.emit("input", {
         type: "input",
-        text: prompt,
+        text: markerPrompt,
         source,
       });
+      assert.equal(inputResults[0], undefined);
+      const beforeAgentResults = await harness.emit(
+        "before_agent_start",
+        userBeforeAgentStartEvent(markerPrompt, "base prompt"),
+      );
+      assert.equal(beforeAgentResults[0], undefined);
 
-      const userMessage = goalUserContextMessage(prompt, 1);
-      const contextResults = await emitQueuedTurnThroughContext(harness, [userMessage], 0);
-
+      const userMessage = goalUserContextMessage(markerPrompt, index + 1);
+      const mixed = [
+        goalCustomContextMessage({
+          content: compactContinuationPrompt(goal),
+          details: { kind: "continuation", goalId: goal.goalId },
+          timestamp: 10 + index,
+        }),
+        userMessage,
+      ];
+      const contextResults = await emitQueuedTurnThroughContext(harness, mixed, index);
       assert.equal(contextResults[0], undefined);
-      assert.deepEqual(userMessage, goalUserContextMessage(prompt, 1));
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.match(prompt, /<untrusted_objective>/);
-    },
-  );
-}
+      assert.equal(userContentFromUnknown(userMessage.content)[0]?.text, markerPrompt);
+      assert.equal(harness.abortCount, 0);
+    }
 
-nodeTest(
-  "active goal provider context leaves pasted marker input mixed with hidden continuations verbatim",
-  async () => {
-    const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    const goal = harness.snapshot().goal;
-    assert.ok(goal);
-
-    const pastedPrompt = continuationPrompt(goal);
-    await harness.emit("input", {
-      type: "input",
-      text: pastedPrompt,
-      source: "interactive",
-    });
-
-    const userMessage = goalUserContextMessage(pastedPrompt, 2);
-    const messages = [
-      goalCustomContextMessage({
-        content: compactContinuationPrompt(goal),
-        details: { kind: "continuation", goalId: goal.goalId },
-        timestamp: 1,
-      }),
-      userMessage,
-      goalCustomContextMessage({
-        content: compactContinuationPrompt({ ...goal, usage: { ...goal.usage, tokensUsed: 99 } }),
-        details: { kind: "continuation", goalId: goal.goalId },
-        timestamp: 3,
-      }),
-    ];
-
-    const contextResults = await emitQueuedTurnThroughContext(harness, messages, 0);
-
-    assert.equal(contextResults[0], undefined);
-    assert.match(
-      String(userContentFromUnknown(userMessage.content)[0]?.text),
-      /<untrusted_objective>/,
-    );
+    await harness.runTool("update_goal", { status: "complete" });
+    const afterCompleteUser = goalUserContextMessage(markerPrompt, 99);
+    assert.deepEqual(await emitQueuedTurnThroughContext(harness, [afterCompleteUser], 3), [
+      undefined,
+    ]);
+    assert.equal(userContentFromUnknown(afterCompleteUser.content)[0]?.text, markerPrompt);
+    assert.equal(harness.snapshot().goal?.status, "complete");
+    assert.equal(harness.abortCount, 0);
   },
 );
 
@@ -213,30 +171,6 @@ nodeTest("latest active continuation remains runnable", async () => {
     kind: "continuation",
     goalId: goal.goalId,
   });
-});
-
-nodeTest("queued work delivered after its goal completed is cancelled at delivery", async () => {
-  const harness = await createRuntimeHarness();
-  await harness.runCommand("ship it");
-  const goal = harness.snapshot().goal;
-  assert.ok(goal);
-
-  await harness.runTool("update_goal", { status: "complete" });
-  const queued = harness.sentMessages[0];
-  assert.ok(queued);
-  const delivered = [1, 2].map((timestamp) => queuedCustomMessage(queued, timestamp));
-  const contextResults = await emitQueuedTurnThroughContext(harness, delivered, 0);
-
-  assert.equal(contextResults[0], undefined);
-  for (const message of delivered) {
-    assert.match(String(message.content), /queued Goal follow-up was cancelled/);
-    assert.partialDeepStrictEqual(message.details, {
-      kind: "stale_continuation",
-      lifecycle: "cancelled",
-      goalId: goal.goalId,
-    });
-  }
-  assert.equal(harness.snapshot().goal?.status, "complete");
 });
 
 nodeTest("a cancellation recorded while the goal was paused is kept after it resumes", async () => {

@@ -20,6 +20,7 @@ const { values: parsed } = parseArgs({
     "official-version": { type: "string" },
     "fork-ref": { type: "string" },
     output: { type: "string" },
+    "skip-delivery-proof": { type: "boolean", default: false },
   },
 });
 const values = {
@@ -32,6 +33,7 @@ const values = {
   "official-version": requiredOption(parsed["official-version"], "official-version"),
   "fork-ref": requiredOption(parsed["fork-ref"], "fork-ref"),
   output: requiredOption(parsed["output"], "output"),
+  "skip-delivery-proof": parsed["skip-delivery-proof"],
 };
 const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const artifact = resolve(values.artifact);
@@ -64,7 +66,7 @@ assert.equal(officialReceipt.version, values["official-version"]);
 assert.equal(forkReceipt.provenance.ref, values["fork-ref"]);
 const tarball = join(artifact, release.filename);
 assert.equal(sha256(tarball), release.sha256, "Candidate tarball differs from its receipt");
-mkdirSync(output, { recursive: false });
+mkdirSync(output, { recursive: true });
 const env = isolatedEnvironment(join(output, "isolation"));
 const hostRoot = join(output, "hosts");
 const official = await prepareHost(
@@ -104,21 +106,23 @@ for (const [name, actual] of Object.entries({ official, fork })) {
   assert.deepEqual(actual.companions, expected.companions, `${name} host companions differ`);
 }
 
-proveDelivery({
-  source,
-  tarball,
-  version: release.version,
-  hosts: { official, fork },
-  output,
-  env,
-});
+if (!values["skip-delivery-proof"]) {
+  proveDelivery({
+    source,
+    tarball,
+    version: release.version,
+    hosts: { official, fork },
+    output,
+    env,
+  });
+}
 const report = {
   source: release.source,
   releaseSource: release.releaseSource,
   candidateSha256: release.sha256,
   candidateVersion: release.version,
   hosts: { official, fork },
-  offline: "passed",
+  offline: values["skip-delivery-proof"] ? "covered-by-pr-receipt" : "passed",
 };
 writeFileSync(join(output, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
 console.log(JSON.stringify(report, null, 2));

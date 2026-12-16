@@ -27,7 +27,6 @@ nodeTest(
       flushContinuationScheduler();
       fireProviderLimitAutoResume();
       assert.equal(h.sentMessages.length, 0);
-      assert.equal(h.sentUserMessages.length, 0);
       const results = await h.emit("context", {
         type: "context",
         messages: [queuedCustomMessage(queued)],
@@ -57,7 +56,6 @@ nodeTest("blocking a provider-paused goal cancels its pending auto-resume", asyn
     fireProviderLimitAutoResume();
     flushContinuationScheduler();
     assert.equal(h.snapshot().goal?.status, "blocked");
-    assert.equal(h.sentUserMessages.length, 0);
     assert.equal(h.sentMessages.length, 0);
     assert.equal(h.abortCount, 0);
   } finally {

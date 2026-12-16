@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../src/validation.ts";
-import { CHECKS } from "./check.ts";
+import { RUNTIME_CHECKS, STATIC_CHECKS } from "./check.ts";
 import {
   ERROR_ONLY,
   hasOnlyKeys,
@@ -22,6 +22,8 @@ const FORMAT = /\.(?:[cm]?[jt]sx?|jsonc?|mdx?|ya?ml|css|scss|less|html|vue|svelt
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const COMMANDS = {
   check: "node scripts/check.ts",
+  "check:static": "node scripts/check.ts static",
+  "check:runtime": "node scripts/check.ts runtime",
   lint: "oxlint --deny-warnings .",
   "lint:agent": "oxlint --deny-warnings --format=agent .",
   "lint:fix": "oxlint --fix .",
@@ -447,8 +449,7 @@ function checkOverride(
   }
 }
 
-function checkLintConfig(root: string): void {
-  const lint = record(readFileSync(join(root, ".oxlintrc.json"), "utf8"));
+export function validateLintConfig(lint: Record<string, unknown>): void {
   assert.ok(Array.isArray(lint.plugins), "Oxlint plugins must be an array");
   const rootPlugins = new Set(lint.plugins.filter((p): p is string => typeof p === "string"));
   for (const plugin of REQUIRED_PLUGINS) {
@@ -487,6 +488,10 @@ function checkLintConfig(root: string): void {
   }
 }
 
+function checkLintConfig(root: string): void {
+  validateLintConfig(record(readFileSync(join(root, ".oxlintrc.json"), "utf8")));
+}
+
 function checkConfiguration(root: string, inventory: string[]): void {
   checkLintConfig(root);
   record(readFileSync(join(root, ".oxfmtrc.json"), "utf8"));
@@ -496,15 +501,14 @@ function checkConfiguration(root: string, inventory: string[]): void {
   for (const [name, expected] of Object.entries(COMMANDS)) {
     assert.equal(manifest.scripts[name], expected, `Required command changed: ${name}`);
   }
-  assert.deepEqual(CHECKS, [
+  assert.deepEqual(STATIC_CHECKS, [
     "format:check",
     "lint",
-    "typecheck",
     "policy:check",
-    "test",
     "test:quality",
     "pack:check",
   ]);
+  assert.deepEqual(RUNTIME_CHECKS, ["typecheck", "test"]);
   for (const file of inventory) {
     if (
       /^(?:\.ox(?:lint|fmt)rc\.|ox(?:lint|fmt)\.config\.|tsconfig.*\.|\.eslint|eslint\.config|\.prettier|prettier\.config)/.test(

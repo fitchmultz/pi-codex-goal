@@ -71,7 +71,7 @@ nodeTest("session_start after pending transient shutdown does not auto-continue"
 nodeTest(
   "session_tree with pending overflow recovery does not auto-continue before compaction",
   async () => {
-    const harness = await createRuntimeHarness({ compactBehavior: "unavailable" });
+    const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     harness.clearSentMessages();
 
@@ -103,7 +103,7 @@ nodeTest("session_tree after pending transient shutdown does not auto-continue",
 });
 
 nodeTest("session_start after pending overflow shutdown does not auto-continue", async () => {
-  const harness = await createRuntimeHarness({ compactBehavior: "unavailable" });
+  const harness = await createRuntimeHarness();
   await harness.runCommand("ship it");
   harness.clearSentMessages();
 
@@ -190,7 +190,7 @@ nodeTest(
 nodeTest(
   "session_tree to a different active goal clears stale overflow recovery and continues",
   async () => {
-    const harness = await createRuntimeHarness({ compactBehavior: "unavailable" });
+    const harness = await createRuntimeHarness();
     await harness.runCommand("goal A");
     const goalAId = harness.snapshot().goal?.goalId;
     assert.ok(goalAId !== undefined && goalAId.length > 0);

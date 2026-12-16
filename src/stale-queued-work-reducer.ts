@@ -80,7 +80,7 @@ function cloneState(state: StaleQueuedWorkState): StaleQueuedWorkState {
     case "observingTurn":
       return {
         kind: "observingTurn",
-        staleGoalIds: new Set(state.staleGoalIds),
+        staleDeliveryIds: new Set(state.staleDeliveryIds),
         hasRunnableWork: state.hasRunnableWork,
         ...(state.terminalCleanup
           ? { terminalCleanup: cloneTerminalCleanup(state.terminalCleanup) }
@@ -109,7 +109,7 @@ function beginObservingFromIdleOrAwaiting(
 ): Extract<StaleQueuedWorkState, { kind: "observingTurn" }> {
   return {
     kind: "observingTurn",
-    staleGoalIds: new Set(),
+    staleDeliveryIds: new Set(),
     hasRunnableWork: false,
     ...(state.kind === "awaitingTerminalCleanup" ? { terminalCleanup: state.terminalCleanup } : {}),
   };
@@ -138,7 +138,7 @@ function reduceObservingContextAbort(
   state: Extract<StaleQueuedWorkState, { kind: "observingTurn" }>,
   currentTurnIndex: number | null,
 ): StaleQueuedWorkTransitionResult {
-  if (state.staleGoalIds.size === 0 || state.hasRunnableWork) {
+  if (state.staleDeliveryIds.size === 0 || state.hasRunnableWork) {
     if (!state.terminalCleanup) {
       return transition(state, null);
     }
@@ -167,7 +167,7 @@ function reduceObservingContextAbort(
         pendingTurnEndIndexes,
         pendingAgentEndObligations: [
           ...pendingAgentEndObligations,
-          ...obligationsForStaleAbort(state.staleGoalIds, "active"),
+          ...obligationsForStaleAbort(state.staleDeliveryIds, "active"),
         ],
       },
     },
@@ -240,7 +240,7 @@ function reduceStartWorkFromIdleOrAwaiting(
   if (event.type === "runnableWorkStarted") {
     next.hasRunnableWork = true;
   } else {
-    next.staleGoalIds.add(event.goalId);
+    next.staleDeliveryIds.add(event.deliveryId);
   }
   return transition(next, emptyPlan());
 }
@@ -256,7 +256,6 @@ function reduceIdleState(
     case "agentEnd":
     case "beforeAgentStartClearAbort":
     case "contextAbort":
-    case "extensionContinuationClearAbort":
     case "sessionBeforeCompact":
     case "sessionCompact":
     case "sessionShutdown":
@@ -301,7 +300,7 @@ function reduceObservingTurnState(
     case "runnableWorkStarted":
       return transition({ ...draft, hasRunnableWork: true }, emptyPlan());
     case "staleWorkStarted":
-      draft.staleGoalIds.add(event.goalId);
+      draft.staleDeliveryIds.add(event.deliveryId);
       return transition(draft, emptyPlan());
     case "contextAbort":
       return reduceObservingContextAbort(draft, event.currentTurnIndex);
@@ -313,7 +312,6 @@ function reduceObservingTurnState(
     case "sessionShutdown":
       return transition({ kind: "idle" }, emptyPlan());
     case "beforeAgentStartClearAbort":
-    case "extensionContinuationClearAbort":
     case "sessionBeforeCompact":
     case "sessionCompact":
     case "toolExecutionEnd":
@@ -332,7 +330,6 @@ function reduceAbortingTurnState(
       return transition(draft, clearAccountingAbortRefreshPlan());
     case "userInputClearAbort":
       return releaseAbortingTurn(draft, true);
-    case "extensionContinuationClearAbort":
     case "beforeAgentStartClearAbort":
     case "turnStart":
       return releaseAbortingTurn(draft, false);
@@ -387,7 +384,6 @@ function reduceAwaitingTerminalCleanupState(
       return transition({ kind: "idle" }, emptyPlan());
     case "beforeAgentStartClearAbort":
     case "contextAbort":
-    case "extensionContinuationClearAbort":
     case "sessionBeforeCompact":
     case "sessionCompact":
     case "toolExecutionEnd":
