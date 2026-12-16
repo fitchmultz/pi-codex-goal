@@ -12,15 +12,7 @@ export const STATIC_CHECKS: readonly string[] = [
 
 export const RUNTIME_CHECKS: readonly string[] = ["typecheck", "test"];
 
-export const CHECKS: readonly string[] = [
-  "format:check",
-  "lint",
-  "typecheck",
-  "policy:check",
-  "test",
-  "test:quality",
-  "pack:check",
-];
+export const CHECKS: readonly string[] = [...STATIC_CHECKS, ...RUNTIME_CHECKS];
 
 function checksForMode(mode: string | undefined): readonly string[] {
   switch (mode) {

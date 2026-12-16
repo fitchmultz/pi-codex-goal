@@ -4,7 +4,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isRecord } from "../src/validation.ts";
-import { CHECKS, RUNTIME_CHECKS, STATIC_CHECKS } from "./check.ts";
+import { RUNTIME_CHECKS, STATIC_CHECKS } from "./check.ts";
 import {
   ERROR_ONLY,
   hasOnlyKeys,
@@ -509,15 +509,6 @@ function checkConfiguration(root: string, inventory: string[]): void {
     "pack:check",
   ]);
   assert.deepEqual(RUNTIME_CHECKS, ["typecheck", "test"]);
-  assert.deepEqual(CHECKS, [
-    "format:check",
-    "lint",
-    "typecheck",
-    "policy:check",
-    "test",
-    "test:quality",
-    "pack:check",
-  ]);
   for (const file of inventory) {
     if (
       /^(?:\.ox(?:lint|fmt)rc\.|ox(?:lint|fmt)\.config\.|tsconfig.*\.|\.eslint|eslint\.config|\.prettier|prettier\.config)/.test(

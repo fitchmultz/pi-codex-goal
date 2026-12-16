@@ -178,10 +178,16 @@ nodeTest(
     for (const [source, pattern] of thrownCases) {
       const thrownPath = join(directory, "src/thrown.ts");
       writeFileSync(thrownPath, source);
-      const result = spawnSync(process.execPath, [oxlintBin, "--deny-warnings", "src/thrown.ts"], {
-        cwd: directory,
-        encoding: "utf8",
-      });
+      const { GITHUB_ACTIONS: _githubActions, ...oxlintEnv } = process.env;
+      const result = spawnSync(
+        process.execPath,
+        [oxlintBin, "--deny-warnings", "--format=default", "src/thrown.ts"],
+        {
+          cwd: directory,
+          env: oxlintEnv,
+          encoding: "utf8",
+        },
+      );
       assert.equal(result.status, 1, result.stdout + result.stderr);
       assert.match(result.stdout + result.stderr, /Error running JS plugin/);
       assert.match(result.stdout + result.stderr, pattern);
