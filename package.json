@@ -41,6 +41,8 @@
     "policy:check": "node scripts/quality-policy.ts",
     "pack:check": "npm pack --dry-run",
     "check": "node scripts/check.ts",
+    "check:static": "node scripts/check.ts static",
+    "check:runtime": "node scripts/check.ts runtime",
     "check:compat": "npm run check",
     "prepublishOnly": "npm run check"
   },

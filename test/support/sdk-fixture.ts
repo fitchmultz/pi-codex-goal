@@ -26,9 +26,16 @@ const runner = new ExtensionRunner(
   testModelRegistry,
 );
 
+const themes = new Map<string, Theme>();
+
 export function testTheme(name = "dark"): Theme {
-  initTheme(name, false);
-  return runner.getUIContext().theme;
+  let cached = themes.get(name);
+  if (!cached) {
+    initTheme(name, false);
+    cached = runner.getUIContext().theme;
+    themes.set(name, cached);
+  }
+  return cached;
 }
 
 export function testUi(): ExtensionUIContext {

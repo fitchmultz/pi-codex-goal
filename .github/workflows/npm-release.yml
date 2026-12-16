@@ -21,14 +21,6 @@ jobs:
     if: vars.NPM_RELEASE_ENABLED == 'true' && github.ref == 'refs/heads/main' && github.repository_owner == 'fitchmultz'
     uses: fitchmultz/.github/.github/workflows/npm-release-plan.yml@main
 
-  checks:
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
-    uses: ./.github/workflows/pi-compatibility.yml
-    with:
-      official-version: ${{ needs.plan.outputs.official-version }}
-      fork-ref: ${{ needs.plan.outputs.fork-ref }}
-
   prepare:
     needs: plan
     if: needs.plan.outputs.release == 'true'
@@ -36,13 +28,44 @@ jobs:
       contents: write
     uses: fitchmultz/.github/.github/workflows/npm-release-prepare.yml@main
     with:
+      automation-ref: ${{ needs.plan.outputs.automation-ref }}
       source-ref: ${{ needs.plan.outputs.source }}
       release-source: ${{ needs.plan.outputs.release-source }}
       official-version: ${{ needs.plan.outputs.official-version }}
       fork-ref: ${{ needs.plan.outputs.fork-ref }}
 
+  coverage:
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    uses: fitchmultz/.github/.github/workflows/npm-release-coverage.yml@main
+    with:
+      automation-ref: ${{ needs.plan.outputs.automation-ref }}
+      source-ref: ${{ needs.plan.outputs.source }}
+      release-source: ${{ needs.plan.outputs.release-source }}
+      official-version: ${{ needs.plan.outputs.official-version }}
+      fork-ref: ${{ needs.plan.outputs.fork-ref }}
+      workflow-path: ".github/workflows/pi-compatibility.yml"
+
+  checks:
+    needs: [plan, prepare, coverage]
+    if: needs.plan.outputs.release == 'true' && needs.coverage.outputs.covered != 'true'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/pi-compatibility.yml
+    with:
+      automation-ref: ${{ needs.plan.outputs.automation-ref }}
+      source-ref: ${{ needs.plan.outputs.source }}
+      official-version: ${{ needs.plan.outputs.official-version }}
+      fork-ref: ${{ needs.plan.outputs.fork-ref }}
+      fork-artifact: npm-fork-host-${{ needs.plan.outputs.source }}
+
   candidate:
-    needs: [plan, prepare]
+    needs: [plan, prepare, coverage]
     if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/release-qualification.yml
     with:
@@ -51,13 +74,18 @@ jobs:
       release-source: ${{ needs.plan.outputs.release-source }}
       official-version: ${{ needs.plan.outputs.official-version }}
       fork-ref: ${{ needs.plan.outputs.fork-ref }}
+      pr-covered: ${{ needs.coverage.outputs.covered == 'true' }}
     secrets:
       ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
 
   qualification:
     name: Release qualification
-    needs: [plan, checks, prepare, candidate]
-    if: needs.plan.outputs.release == 'true'
+    needs: [plan, coverage, checks, prepare, candidate]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      needs.prepare.result == 'success' && needs.candidate.result == 'success' &&
+      (needs.checks.result == 'success' ||
+       (needs.coverage.result == 'success' && needs.coverage.outputs.covered == 'true' && needs.checks.result == 'skipped'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,7 +128,7 @@ jobs:
 
   publish:
     needs: [plan, qualification]
-    if: needs.plan.outputs.release == 'true'
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' && needs.qualification.result == 'success' }}
     permissions:
       actions: read
       contents: write
@@ -109,6 +137,7 @@ jobs:
     secrets:
       RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     with:
+      automation-ref: ${{ needs.plan.outputs.automation-ref }}
       source-ref: ${{ needs.plan.outputs.source }}
       release-source: ${{ needs.plan.outputs.release-source }}
       official-version: ${{ needs.plan.outputs.official-version }}

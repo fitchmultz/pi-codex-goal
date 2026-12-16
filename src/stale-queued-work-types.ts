@@ -16,9 +16,9 @@ export type StaleQueuedWorkLifecycleKind =
 
 export type TerminalObligationPhase = "older" | "active";
 
-/** One stale abort's pending agent_end: match goalIds, or id-less when acceptsAnonymous. */
+/** One stale abort's pending agent_end: match deliveryIds, or id-less when acceptsAnonymous. */
 export type AgentEndObligation = {
-  goalIds: Set<string>;
+  deliveryIds: Set<string>;
   acceptsAnonymous: boolean;
   phase: TerminalObligationPhase;
 };
@@ -30,7 +30,7 @@ export type TerminalCleanup = {
 
 export type ObservingTurnState = {
   kind: "observingTurn";
-  staleGoalIds: Set<string>;
+  staleDeliveryIds: Set<string>;
   hasRunnableWork: boolean;
   terminalCleanup?: TerminalCleanup;
 };
@@ -62,10 +62,9 @@ export type AgentEndMessage = {
 
 export type StaleQueuedWorkEvent =
   | { type: "runnableWorkStarted" }
-  | { type: "staleWorkStarted"; goalId: string }
+  | { type: "staleWorkStarted"; deliveryId: string }
   | { type: "contextAbort"; currentTurnIndex: number | null }
   | { type: "userInputClearAbort" }
-  | { type: "extensionContinuationClearAbort" }
   | { type: "beforeAgentStartClearAbort" }
   | { type: "turnStart" }
   | { type: "toolExecutionEnd" }

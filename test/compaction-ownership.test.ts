@@ -45,14 +45,13 @@ async function startGoal(harness: RuntimeHarness): Promise<void> {
 nodeTest("Pi owns compaction decisions at the configured host threshold", async () => {
   const harness = await createRuntimeHarness({
     contextUsage: contextUsage(247_783),
-    compactBehavior: "error",
   });
   await startGoal(harness);
 
   await emitToolUseTurnEnd(harness, 0);
 
-  assert.equal(harness.compactCalls.length, 0);
   assert.equal(harness.snapshot().goal?.status, "active");
+  assert.equal(harness.sentMessages.length, 0);
 });
 
 nodeTest("host compaction resumes once without a competing extension compaction", async () => {
@@ -60,7 +59,6 @@ nodeTest("host compaction resumes once without a competing extension compaction"
   try {
     const harness = await createRuntimeHarness({
       contextUsage: contextUsage(287_256),
-      compactBehavior: "error",
     });
     await startGoal(harness);
 
@@ -75,7 +73,6 @@ nodeTest("host compaction resumes once without a competing extension compaction"
     await emitToolUseTurnEnd(harness, 1);
     flushContinuationScheduler();
 
-    assert.equal(harness.compactCalls.length, 0);
     assert.equal(harness.snapshot().goal?.status, "active");
     assert.equal(harness.sentMessages.length, 1);
   } finally {
@@ -88,7 +85,6 @@ nodeTest("host overflow retry cannot race an extension compaction", async () => 
   try {
     const harness = await createRuntimeHarness({
       contextUsage: contextUsage(287_256),
-      compactBehavior: "error",
     });
     await startGoal(harness);
 
@@ -104,7 +100,6 @@ nodeTest("host overflow retry cannot race an extension compaction", async () => 
     await harness.emit("agent_start", { type: "agent_start" });
     flushContinuationScheduler();
 
-    assert.equal(harness.compactCalls.length, 0);
     assert.equal(harness.snapshot().goal?.status, "active");
     assert.equal(harness.sentMessages.length, 0);
   } finally {

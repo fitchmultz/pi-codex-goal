@@ -123,12 +123,12 @@ nodeTest(
         "runtime",
       ),
     });
-    harness.clearSentUserMessages();
+    harness.clearSentMessages();
 
     await harness.emit("session_start", { type: "session_start", reason: "resume" });
 
     assert.equal(harness.snapshot().goal?.status, "budgetLimited");
-    assert.equal(harness.sentUserMessages.length, 0);
+    assert.equal(harness.sentMessages.length, 0);
   },
 );
 
@@ -148,7 +148,6 @@ nodeTest("session resume prompt can reactivate a paused goal", async () => {
 
   assert.equal(harness.snapshot().goal?.status, "active");
   assert.equal(harness.sentMessages.length, 1);
-  assert.equal(harness.sentUserMessages.length, 0);
   const sentUserMessage = harness.sentMessages[0];
   assert.ok(sentUserMessage);
   assert.deepEqual(sentUserMessage.options, { triggerTurn: true, deliverAs: "followUp" });
@@ -947,14 +946,13 @@ nodeTest("provider-limit pauses schedule auto-resume", async () => {
     const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     harness.clearSentMessages();
-    harness.clearSentUserMessages();
 
     await emitPersistentAssistantError(harness, 0, "usage limit has been reached");
 
     const paused = harness.snapshot().goal;
     assert.equal(paused?.status, "paused");
     assert.match(harness.footerStatuses.at(-1) ?? "", /Auto-resume will retry in about 5 minutes/);
-    assert.equal(harness.sentUserMessages.length, 0);
+    assert.equal(harness.sentMessages.length, 0);
 
     fireProviderLimitAutoResume();
 
@@ -1034,13 +1032,12 @@ nodeTest("provider-limit auto-resume retries instead of resuming while busy", as
     const harness = await createRuntimeHarness({ idle: false, pendingMessages: true });
     await harness.runCommand("ship it");
     harness.clearSentMessages();
-    harness.clearSentUserMessages();
 
     await emitPersistentAssistantError(harness, 0, "usage limit has been reached");
     fireProviderLimitAutoResume();
 
     assert.equal(harness.snapshot().goal?.status, "paused");
-    assert.equal(harness.sentUserMessages.length, 0);
+    assert.equal(harness.sentMessages.length, 0);
     assert.match(harness.footerStatuses.at(-1) ?? "", /Auto-resume will retry/);
 
     harness.setIdle(true);
@@ -1065,7 +1062,7 @@ nodeTest("non-limit non-retryable pauses do not schedule auto-resume", async () 
     fireProviderLimitAutoResume();
 
     assert.equal(harness.snapshot().goal?.status, "paused");
-    assert.equal(harness.sentUserMessages.length, 0);
+    assert.equal(harness.sentMessages.length, 0);
     assert.doesNotMatch(harness.footerStatuses.at(-1) ?? "", /Auto-resume/);
   } finally {
     mock.timers.reset();
@@ -1078,7 +1075,6 @@ nodeTest("manual resume clears provider-limit auto-resume", async () => {
     const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     harness.clearSentMessages();
-    harness.clearSentUserMessages();
 
     await emitPersistentAssistantError(harness, 0, "insufficient_quota 429");
     await harness.runCommand("resume");
@@ -1109,9 +1105,9 @@ nodeTest(
         harness.footerStatuses.at(-1),
         "Goal needs attention (non-retryable provider error (Monthly usage limit reached)). Use /goal resume to continue.",
       );
-      assert.equal(harness.sentUserMessages.length, 0);
+      assert.equal(harness.sentMessages.length, 0);
       fireProviderLimitAutoResume();
-      assert.equal(harness.sentUserMessages.length, 0);
+      assert.equal(harness.sentMessages.length, 0);
     } finally {
       mock.timers.reset();
     }
@@ -1133,7 +1129,7 @@ nodeTest("user input and session shutdown clear provider-limit auto-resume", asy
     });
     fireProviderLimitAutoResume();
     assert.equal(userInputHarness.snapshot().goal?.status, "paused");
-    assert.equal(userInputHarness.sentUserMessages.length, 0);
+    assert.equal(userInputHarness.sentMessages.length, 0);
 
     const shutdownHarness = await createRuntimeHarness();
     await shutdownHarness.runCommand("ship it");
@@ -1141,7 +1137,7 @@ nodeTest("user input and session shutdown clear provider-limit auto-resume", asy
     await emitPersistentAssistantError(shutdownHarness, 0, "quota exceeded");
     await shutdownHarness.emit("session_shutdown", sessionShutdownEvent());
     fireProviderLimitAutoResume();
-    assert.equal(shutdownHarness.sentUserMessages.length, 0);
+    assert.equal(shutdownHarness.sentMessages.length, 0);
   } finally {
     mock.timers.reset();
   }
@@ -1153,7 +1149,6 @@ nodeTest("a second provider-limit failure after auto-resume schedules one new re
     const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     harness.clearSentMessages();
-    harness.clearSentUserMessages();
 
     await emitPersistentAssistantError(harness, 0, "FreeUsageLimitError");
     fireProviderLimitAutoResume();
@@ -1163,7 +1158,7 @@ nodeTest("a second provider-limit failure after auto-resume schedules one new re
     harness.clearSentMessages();
     await emitPersistentAssistantError(harness, 1, "FreeUsageLimitError");
     assert.equal(harness.snapshot().goal?.status, "paused");
-    assert.equal(harness.sentUserMessages.length, 0);
+    assert.equal(harness.sentMessages.length, 0);
     fireProviderLimitAutoResume();
 
     assert.equal(harness.snapshot().goal?.status, "active");

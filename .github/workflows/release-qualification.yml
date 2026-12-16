@@ -23,6 +23,11 @@ on:
         description: Maintained Pi fork commit selected for the candidate
         required: true
         type: string
+      pr-covered:
+        description: Whether a verified PR receipt already qualified the identical runtime tree and hosts
+        required: false
+        type: boolean
+        default: false
     secrets:
       ZAI_API_KEY:
         description: The main-protected release environment's live-model credential
@@ -66,6 +71,17 @@ jobs:
         with:
           name: npm-fork-host-${{ inputs.source-ref }}
           path: ${{ runner.temp }}/fork-package
+      - name: Determine whether live interactive evidence is required
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/goal-evidence"
+          version="$(jq -r '.version' "$RUNNER_TEMP/npm-candidate/release.json")"
+          node extension/scripts/release-live-scope.ts --repository "$GITHUB_REPOSITORY" \
+            --source-ref "$SOURCE_REF" --version "$version" --output "$RUNNER_TEMP/goal-evidence/scope.json"
+          printf 'live=%s\n' "$(jq -r '.required' "$RUNNER_TEMP/goal-evidence/scope.json")" >> "$GITHUB_OUTPUT"
       - name: Qualify the candidate against both exact host graphs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -73,22 +89,18 @@ jobs:
           RELEASE_SOURCE: ${{ inputs.release-source }}
           OFFICIAL_VERSION: ${{ inputs.official-version }}
           FORK_REF: ${{ inputs.fork-ref }}
+          PR_COVERED: ${{ inputs.pr-covered }}
+          LIVE_REQUIRED: ${{ steps.scope.outputs.live }}
         run: |
+          extra=()
+          if [ "$PR_COVERED" = true ] && [ "$LIVE_REQUIRED" != true ]; then
+            extra+=(--skip-delivery-proof)
+          fi
           node extension/scripts/release-offline-candidate.ts \
             --artifact "$RUNNER_TEMP/npm-candidate" --fork-artifact "$RUNNER_TEMP/fork-package" \
             --automation "$GITHUB_WORKSPACE/automation" --repository "$GITHUB_REPOSITORY" --source-ref "$SOURCE_REF" \
             --release-source "$RELEASE_SOURCE" --official-version "$OFFICIAL_VERSION" \
-            --fork-ref "$FORK_REF" --output "$RUNNER_TEMP/goal-evidence"
-      - name: Determine whether live interactive evidence is required
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_REF: ${{ inputs.source-ref }}
-        run: |
-          version="$(jq -r '.version' "$RUNNER_TEMP/npm-candidate/release.json")"
-          node extension/scripts/release-live-scope.ts --repository "$GITHUB_REPOSITORY" \
-            --source-ref "$SOURCE_REF" --version "$version" --output "$RUNNER_TEMP/goal-evidence/scope.json"
-          printf 'live=%s\n' "$(jq -r '.required' "$RUNNER_TEMP/goal-evidence/scope.json")" >> "$GITHUB_OUTPUT"
+            --fork-ref "$FORK_REF" --output "$RUNNER_TEMP/goal-evidence" "${extra[@]}"
       - name: Verify the real interactive goal on both hosts
         if: steps.scope.outputs.live == 'true'
         env:

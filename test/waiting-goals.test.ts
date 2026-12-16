@@ -133,7 +133,6 @@ nodeTest(
       fireProviderLimitAutoResume();
       assert.deepEqual(h.snapshot().goal, saved);
       assert.equal(h.sentMessages.length, 0);
-      assert.equal(h.sentUserMessages.length, 0);
       assert.equal(h.abortCount, 0, "waiting stops future goal work, not live tools");
       const results = await h.emit("context", {
         type: "context",
@@ -206,7 +205,6 @@ nodeTest(
       "command_start",
       "command_resume",
       "budget_limit",
-      "superseded_continuation",
       "stale_continuation",
     ]) {
       const h = await createRuntimeHarness();
@@ -254,20 +252,6 @@ nodeTest(
   },
 );
 
-nodeTest("genuine user input remains eligible even when it resembles a continuation", async () => {
-  const h = await createRuntimeHarness();
-  await h.runTool("create_goal", { objective: "Integrate reports" });
-  const goal = h.snapshot().goal;
-  assert.ok(goal);
-  await h.runTool("update_goal", wait);
-  const prompt = compactContinuationPrompt(goal);
-  await h.emit("input", { type: "input", text: prompt, images: [], source: "interactive" });
-  await h.emit("before_agent_start", userBeforeAgentStartEvent(prompt));
-  await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
-  await h.emit("message_start", { type: "message_start", message: goalUserContextMessage(prompt) });
-  assert.equal(h.snapshot().goal?.status, "active");
-});
-
 nodeTest(
   "explicit resume wakes waiting, while explicit pause opts out of automatic wake",
   async () => {
@@ -278,7 +262,6 @@ nodeTest(
       await h.runCommand(command);
       assert.equal(h.snapshot().goal?.status, command === "resume" ? "active" : "paused");
       assert.equal(h.snapshot().goal?.waitingReason, undefined);
-      assert.equal(h.sentUserMessages.length, 0);
       assert.equal(h.sentMessages.length, command === "resume" ? 1 : 0);
       await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
       await h.emit("message_start", {
@@ -314,7 +297,6 @@ nodeTest(
       flushContinuationScheduler();
       assert.deepEqual(h.snapshot().goal, saved);
       assert.equal(h.sentMessages.length, 0);
-      assert.equal(h.sentUserMessages.length, 0);
     } finally {
       mock.timers.reset();
     }

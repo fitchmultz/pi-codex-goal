@@ -58,7 +58,6 @@ nodeTest(
       start,
       goalMessage("continuation"),
       resume,
-      goalMessage("superseded_continuation"),
       goalMessage("stale_continuation"),
       response,
     ];

@@ -13,7 +13,7 @@ export function cloneTerminalCleanup(cleanup: TerminalCleanup): TerminalCleanup 
   return {
     pendingTurnEndIndexes: new Set(cleanup.pendingTurnEndIndexes),
     pendingAgentEndObligations: cleanup.pendingAgentEndObligations.map((obligation) => ({
-      goalIds: new Set(obligation.goalIds),
+      deliveryIds: new Set(obligation.deliveryIds),
       acceptsAnonymous: obligation.acceptsAnonymous,
       phase: obligation.phase,
     })),

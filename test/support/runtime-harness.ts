@@ -57,11 +57,6 @@ export interface SentMessage {
   options: Parameters<ExtensionAPI["sendMessage"]>[1];
 }
 
-export interface SentUserMessage {
-  content: Parameters<ExtensionAPI["sendUserMessage"]>[0];
-  options: Parameters<ExtensionAPI["sendUserMessage"]>[1];
-}
-
 type CompactionReason = "manual" | "threshold" | "overflow";
 
 interface CompactionEventOptions {
@@ -120,8 +115,6 @@ interface HarnessOptions {
   theme?: ExtensionCommandContext["ui"]["theme"];
   idle?: boolean;
   pendingMessages?: boolean;
-  compactBehavior?: "success" | "error" | "unavailable";
-  compactCompletion?: "immediate" | "manual";
   contextWindow?: number;
   contextUsage?: ReturnType<ExtensionContext["getContextUsage"]>;
 }
@@ -130,7 +123,6 @@ type HarnessContext = ExtensionCommandContext &
   ExtensionToolContext & {
     runInBackground: (customType: string, work: unknown) => never;
   };
-type CompactCall = NonNullable<Parameters<ExtensionContext["compact"]>[0]>;
 
 export async function createRuntimeHarness(options: HarnessOptions = {}): Promise<RuntimeHarness> {
   const eventBus = createEventBus();
@@ -153,8 +145,6 @@ export async function createRuntimeHarness(options: HarnessOptions = {}): Promis
 export class RuntimeHarness {
   readonly entries: ReturnType<ExtensionCommandContext["sessionManager"]["getBranch"]> = [];
   readonly sentMessages: SentMessage[] = [];
-  readonly sentUserMessages: SentUserMessage[] = [];
-  readonly compactCalls: CompactCall[] = [];
   readonly footerStatuses: Array<string | undefined> = [];
   readonly ui: ExtensionCommandContext["ui"];
   readonly context: HarnessContext;
@@ -166,8 +156,6 @@ export class RuntimeHarness {
     abortCount: number;
     idle: boolean;
     pendingMessages: boolean;
-    compactBehavior: NonNullable<HarnessOptions["compactBehavior"]>;
-    compactCompletion: NonNullable<HarnessOptions["compactCompletion"]>;
     contextUsage: HarnessOptions["contextUsage"];
   };
 
@@ -183,8 +171,6 @@ export class RuntimeHarness {
       abortCount: 0,
       idle: options.idle ?? true,
       pendingMessages: options.pendingMessages ?? false,
-      compactBehavior: options.compactBehavior ?? "success",
-      compactCompletion: options.compactCompletion ?? "immediate",
       contextUsage: options.contextUsage,
     };
     const sessionManager = SessionManager.inMemory("/tmp");
@@ -219,7 +205,9 @@ export class RuntimeHarness {
       abort: () => {
         this.runtime.abortCount += 1;
       },
-      compact: this.compact,
+      compact: () => {
+        throw new Error("ctx.compact is not used by pi-codex-goal.");
+      },
       getContextUsage: () => this.runtime.contextUsage,
       getSystemPrompt: () => "",
       getSystemPromptOptions: () => ({ cwd: "/tmp" }),
@@ -257,39 +245,11 @@ export class RuntimeHarness {
     runtime.sendMessage = (message, options) => {
       this.sentMessages.push({ message, options });
     };
-    runtime.sendUserMessage = (content, options) => {
-      this.sentUserMessages.push({ content, options });
+    runtime.sendUserMessage = () => {
+      throw new Error("pi.sendUserMessage is not used by pi-codex-goal.");
     };
     runtime.getThinkingLevel = () => "medium";
   }
-
-  private readonly compact: ExtensionContext["compact"] = (options) => {
-    const call: CompactCall = {};
-    if (options?.customInstructions !== undefined) {
-      call.customInstructions = options.customInstructions;
-    }
-    if (options?.onComplete) {
-      call.onComplete = options.onComplete;
-    }
-    if (options?.onError) {
-      call.onError = options.onError;
-    }
-    this.compactCalls.push(call);
-    if (this.runtime.compactBehavior === "unavailable") {
-      throw new Error("ctx.compact is not implemented in this test harness.");
-    }
-    if (this.runtime.compactBehavior === "error") {
-      options?.onError?.(new Error("compaction failed"));
-      return;
-    }
-    if (this.runtime.compactCompletion === "immediate") {
-      options?.onComplete?.({
-        summary: "compact summary",
-        tokensBefore: 100,
-        firstKeptEntryId: "entry-1",
-      });
-    }
-  };
 
   async reloadSession(reason: "startup" | "reload" | "resume" = "startup"): Promise<void> {
     this.eventBus.clear();
@@ -341,9 +301,6 @@ export class RuntimeHarness {
 
   clearSentMessages(): void {
     this.sentMessages.length = 0;
-  }
-  clearSentUserMessages(): void {
-    this.sentUserMessages.length = 0;
   }
   replaceBranch(entries: readonly (typeof this.entries)[number][]): void {
     this.entries.splice(0, this.entries.length, ...entries);

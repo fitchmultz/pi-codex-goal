@@ -11,13 +11,13 @@ import type {
 } from "./stale-queued-work-types.ts";
 
 export function obligationsForStaleAbort(
-  staleGoalIds: ReadonlySet<string>,
+  staleDeliveryIds: ReadonlySet<string>,
   phase: TerminalObligationPhase,
 ): AgentEndObligation[] {
-  if (staleGoalIds.size === 0) {
+  if (staleDeliveryIds.size === 0) {
     return [];
   }
-  return [{ goalIds: new Set(staleGoalIds), acceptsAnonymous: true, phase }];
+  return [{ deliveryIds: new Set(staleDeliveryIds), acceptsAnonymous: true, phase }];
 }
 
 export function setAnonymousMatching(
@@ -39,13 +39,17 @@ export function consumePendingStaleAgentEnd(
   cleanup: TerminalCleanup,
   messages: AgentEndMessage[],
 ): boolean {
-  const pendingGoalIds = pendingGoalIdsFromObligations(cleanup.pendingAgentEndObligations);
-  const matchedGoalIds = pendingStaleQueuedGoalWorkIdsFromMessages(messages, pendingGoalIds);
-  const goalMatch = consumeGoalBearingTerminal(cleanup.pendingAgentEndObligations, matchedGoalIds, [
-    "older",
-    "active",
-  ]);
-  if (goalMatch.consumed) {
+  const pendingDeliveryIds = pendingDeliveryIdsFromObligations(cleanup.pendingAgentEndObligations);
+  const matchedDeliveryIds = pendingStaleQueuedGoalWorkIdsFromMessages(
+    messages,
+    pendingDeliveryIds,
+  );
+  const deliveryMatch = consumeDeliveryBearingTerminal(
+    cleanup.pendingAgentEndObligations,
+    matchedDeliveryIds,
+    ["older", "active"],
+  );
+  if (deliveryMatch.consumed) {
     return true;
   }
   if (!matchesAnonymousStaleAgentEnd(messages)) {
@@ -65,23 +69,23 @@ export function consumeAbortingAgentEnd(
   messages: AgentEndMessage[],
 ): AbortingAgentEndConsumption {
   const { terminalCleanup } = aborting;
-  const matchedGoalIds = pendingStaleQueuedGoalWorkIdsFromMessages(
+  const matchedDeliveryIds = pendingStaleQueuedGoalWorkIdsFromMessages(
     messages,
-    allPendingGoalIds(terminalCleanup),
+    allPendingDeliveryIds(terminalCleanup),
   );
   const preferActiveFirst =
     activeTurnEndConsumed(aborting) &&
-    matchedGoalIds.length > 0 &&
-    isSubsetOfSet(matchedGoalIds, pendingGoalIdsByPhase(terminalCleanup, "active"));
+    matchedDeliveryIds.length > 0 &&
+    isSubsetOfSet(matchedDeliveryIds, pendingDeliveryIdsByPhase(terminalCleanup, "active"));
 
-  const goalMatch = consumeGoalBearingTerminal(
+  const deliveryMatch = consumeDeliveryBearingTerminal(
     terminalCleanup.pendingAgentEndObligations,
-    matchedGoalIds,
+    matchedDeliveryIds,
     preferActiveFirst ? ["active", "older"] : ["older", "active"],
   );
 
-  let consumedActive = goalMatch.consumedActive;
-  let consumedOlder = goalMatch.consumedOlder;
+  let consumedActive = deliveryMatch.consumedActive;
+  let consumedOlder = deliveryMatch.consumedOlder;
   if (matchesAnonymousStaleAgentEnd(messages)) {
     const preferActiveAnonymous =
       activeTurnEndConsumed(aborting) &&
@@ -127,27 +131,29 @@ function activeTurnEndConsumed(aborting: AbortingTurnState): boolean {
   return activeTurnIndex !== null && !terminalCleanup.pendingTurnEndIndexes.has(activeTurnIndex);
 }
 
-function allPendingGoalIds(cleanup: TerminalCleanup): Set<string> {
-  return pendingGoalIdsFromObligations(cleanup.pendingAgentEndObligations);
+function allPendingDeliveryIds(cleanup: TerminalCleanup): Set<string> {
+  return pendingDeliveryIdsFromObligations(cleanup.pendingAgentEndObligations);
 }
 
-function pendingGoalIdsByPhase(
+function pendingDeliveryIdsByPhase(
   cleanup: TerminalCleanup,
   phase: TerminalObligationPhase,
 ): Set<string> {
-  return pendingGoalIdsFromObligations(
+  return pendingDeliveryIdsFromObligations(
     cleanup.pendingAgentEndObligations.filter((obligation) => obligation.phase === phase),
   );
 }
 
-function pendingGoalIdsFromObligations(obligations: readonly AgentEndObligation[]): Set<string> {
-  const goalIds = new Set<string>();
+function pendingDeliveryIdsFromObligations(
+  obligations: readonly AgentEndObligation[],
+): Set<string> {
+  const deliveryIds = new Set<string>();
   for (const obligation of obligations) {
-    for (const goalId of obligation.goalIds) {
-      goalIds.add(goalId);
+    for (const deliveryId of obligation.deliveryIds) {
+      deliveryIds.add(deliveryId);
     }
   }
-  return goalIds;
+  return deliveryIds;
 }
 
 function isSubsetOfSet(values: readonly string[], superset: ReadonlySet<string>): boolean {
@@ -159,12 +165,12 @@ function isSubsetOfSet(values: readonly string[], superset: ReadonlySet<string>)
   return true;
 }
 
-function obligationMatchesAnyGoal(
+function obligationMatchesAnyDelivery(
   obligation: AgentEndObligation,
-  matchedGoalIds: ReadonlySet<string>,
+  matchedDeliveryIds: ReadonlySet<string>,
 ): boolean {
-  for (const goalId of obligation.goalIds) {
-    if (matchedGoalIds.has(goalId)) {
+  for (const deliveryId of obligation.deliveryIds) {
+    if (matchedDeliveryIds.has(deliveryId)) {
       return true;
     }
   }
@@ -200,18 +206,19 @@ function consumeObligationAt(
   return obligation ?? null;
 }
 
-function consumeGoalBearingTerminal(
+function consumeDeliveryBearingTerminal(
   obligations: AgentEndObligation[],
-  matchedGoalIds: readonly string[],
+  matchedDeliveryIds: readonly string[],
   phaseOrder: readonly TerminalObligationPhase[],
 ): ConsumptionResult {
   let result = emptyConsumptionResult();
-  const remainingGoalIds = new Set(matchedGoalIds);
+  const remainingDeliveryIds = new Set(matchedDeliveryIds);
   for (const phase of phaseOrder) {
-    while (remainingGoalIds.size > 0) {
+    while (remainingDeliveryIds.size > 0) {
       const index = obligations.findIndex(
         (obligation) =>
-          obligation.phase === phase && obligationMatchesAnyGoal(obligation, remainingGoalIds),
+          obligation.phase === phase &&
+          obligationMatchesAnyDelivery(obligation, remainingDeliveryIds),
       );
       if (index < 0) {
         break;
@@ -221,8 +228,8 @@ function consumeGoalBearingTerminal(
         break;
       }
       result = recordConsumedObligation(result, consumed);
-      for (const goalId of consumed.goalIds) {
-        remainingGoalIds.delete(goalId);
+      for (const deliveryId of consumed.deliveryIds) {
+        remainingDeliveryIds.delete(deliveryId);
       }
     }
   }

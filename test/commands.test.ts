@@ -24,21 +24,14 @@ interface SentMessage {
 function createHarness() {
   let goal: ThreadGoal | null = null;
   const sentMessages: SentMessage[] = [];
-  const sentUserMessages: Array<{
-    content: Parameters<ExtensionAPI["sendUserMessage"]>[0];
-    options: Parameters<ExtensionAPI["sendUserMessage"]>[1];
-  }> = [];
   const notifications: string[] = [];
 
-  const pi: Pick<ExtensionAPI, "registerCommand" | "sendMessage" | "sendUserMessage"> = {
+  const pi: Pick<ExtensionAPI, "registerCommand" | "sendMessage"> = {
     registerCommand() {
       /* Commands are exercised through handleGoalCommand in this fixture. */
     },
     sendMessage(message: SentMessage["message"], options: SentMessage["options"]) {
       sentMessages.push({ message, options });
-    },
-    sendUserMessage(content, options) {
-      sentUserMessages.push({ content, options });
     },
   };
 
@@ -91,7 +84,6 @@ function createHarness() {
     },
     notifications,
     sentMessages,
-    sentUserMessages,
   };
 }
 
@@ -201,7 +193,6 @@ nodeTest("/goal resume queues an automated custom follow-up", async () => {
 
   assert.equal(harness.goal?.status, "active");
   assert.equal(harness.sentMessages.length, 1);
-  assert.equal(harness.sentUserMessages.length, 0);
   const sent = harness.sentMessages[0];
   assert.ok(sent);
   assert.deepEqual(sent.options, { triggerTurn: true, deliverAs: "followUp" });

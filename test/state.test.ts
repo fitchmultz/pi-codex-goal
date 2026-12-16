@@ -18,6 +18,7 @@ import {
   goalWithLiveUsage,
   goalsEquivalent,
   hostOverflowCapResetEntry,
+  parseTokenBudgetPolicy,
   reconstructGoal,
   reconstructGoalBranch,
   reconstructHostOverflowCapNeedsUserReset,
@@ -64,21 +65,52 @@ function journalEntry(data: unknown) {
 }
 
 nodeTest(
-  "reconstructGoal restores legacy entries without a source and preserves small budgets",
+  "parseTokenBudgetPolicy accepts positive safe integers or disabled and rejects malformed inputs",
+  () => {
+    assert.equal(parseTokenBudgetPolicy(undefined), 500_000);
+    assert.equal(parseTokenBudgetPolicy("1"), 1);
+    assert.equal(parseTokenBudgetPolicy("100000000"), 100_000_000);
+    assert.equal(parseTokenBudgetPolicy("disabled"), "disabled");
+
+    for (const invalid of ["", "0", "-1", "1.5", "1e6", "unlimited", "9007199254740992"]) {
+      assert.throws(
+        () => parseTokenBudgetPolicy(invalid),
+        /PI_CODEX_GOAL_TOKEN_BUDGET_POLICY must be a positive safe integer or disabled/,
+        `policy ${JSON.stringify(invalid)}`,
+      );
+    }
+  },
+);
+
+nodeTest(
+  "reconstructGoal requires a valid source on set and clear entries and preserves small positive budgets",
   () => {
     const saved = {
-      ...createThreadGoal("historical goal", 123, 1),
+      ...createThreadGoal("saved goal", 123, 1),
       usage: { tokensUsed: 50, activeSeconds: 7 },
     };
-    const set = journalEntry({ version: 1, kind: "set", goal: saved, at: 1 });
-    const clear = journalEntry({ version: 1, kind: "clear", clearedGoalId: saved.goalId, at: 2 });
-    assert.deepEqual(reconstructGoal([set]), { goal: saved, hasGoal: true });
-    assert.deepEqual(reconstructGoal([set, clear]), { goal: null, hasGoal: false });
+    const validSet = journalEntry(setEntry(saved, "tool", 1));
+    const validClear = journalEntry(clearEntry(saved.goalId, "command", 2));
+    assert.deepEqual(reconstructGoal([validSet]), { goal: saved, hasGoal: true });
+    assert.deepEqual(reconstructGoal([validSet, validClear]), { goal: null, hasGoal: false });
+
+    const missingSourceSet = journalEntry({ version: 1, kind: "set", goal: saved, at: 1 });
+    const missingSourceClear = journalEntry({
+      version: 1,
+      kind: "clear",
+      clearedGoalId: saved.goalId,
+      at: 2,
+    });
+    assert.deepEqual(reconstructGoal([missingSourceSet]), { goal: null, hasGoal: false });
+    assert.deepEqual(reconstructGoal([validSet, missingSourceClear]), {
+      goal: saved,
+      hasGoal: true,
+    });
   },
 );
 
 nodeTest("reconstructGoal rejects invalid saved budgets", () => {
-  for (const budget of [-1, 500_000.5]) {
+  for (const budget of [-1, 0, 500_000.5, Number.MAX_SAFE_INTEGER + 1]) {
     const set = setEntry(createThreadGoal("finish", budget, 1), "tool", 1);
     assert.deepEqual(
       reconstructGoal([journalEntry(set)]),
@@ -128,15 +160,6 @@ nodeTest("reconstructGoal requires a non-empty reason for blocked and waiting go
     const set = setEntry(suspended, "tool", 1);
     assert.deepEqual(reconstructGoal([journalEntry(set)]), { goal: suspended, hasGoal: true });
   }
-});
-
-nodeTest("reconstructGoal keeps restoring legacy version-1 budgets above MAX_SAFE_INTEGER", () => {
-  const legacyBudget = Number.MAX_SAFE_INTEGER + 1;
-  const goal = { ...createThreadGoal("finish", null, 1), tokenBudget: legacyBudget };
-  assert.deepEqual(reconstructGoal([journalEntry(setEntry(goal, "tool", 1))]), {
-    goal,
-    hasGoal: true,
-  });
 });
 
 nodeTest("journal validation rejects out-of-range counters in snapshots and compact usage", () => {
@@ -435,26 +458,6 @@ nodeTest("goalWithLiveUsage saturates active time without changing persisted usa
   assert.equal(live?.usage.activeSeconds, Number.MAX_SAFE_INTEGER);
   assert.equal(current.usage.activeSeconds, Number.MAX_SAFE_INTEGER - 1);
 });
-
-nodeTest(
-  "legacy token budgets above MAX_SAFE_INTEGER still transition to budgetLimited at the safe-int ceiling",
-  () => {
-    const created = createGoal(null, "legacy ceiling").goal;
-    assert.ok(created);
-    const legacy = {
-      ...created,
-      tokenBudget: Number.MAX_SAFE_INTEGER + 1,
-      usage: { tokensUsed: Number.MAX_SAFE_INTEGER - 1, activeSeconds: 0 },
-    };
-    const updated = applyUsage(legacy, 2, 0);
-    assert.equal(updated.changed, true);
-    assert.equal(updated.crossedBudget, true);
-    assert.ok(updated.goal);
-    assert.equal(updated.goal.status, "budgetLimited");
-    assert.equal(updated.goal.usage.tokensUsed, Number.MAX_SAFE_INTEGER);
-    assert.equal(updated.goal.tokenBudget, Number.MAX_SAFE_INTEGER + 1);
-  },
-);
 
 nodeTest("maximum goal objective length remains 8000 Unicode scalars in this package", () => {
   assert.equal(createGoal(null, "😀".repeat(8_000)).ok, true);
