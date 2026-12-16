@@ -1389,15 +1389,14 @@ for (const pendingGenuine of [true, false]) {
   nodeTest(
     `native same-goal generations and duplicates settle with ${pendingGenuine ? "genuine input queued" : "only custom input queued"}`,
     async (t) => {
-      const finalized: Array<{ content: unknown; details: unknown }> = [];
+      const finalized: Record<string, unknown>[] = [];
       const h = await fixture(t, false, [
         (pi) => {
           pi.on("message_end", (event) => {
             if (event.message.role === "custom" && event.message.customType === CUSTOM_ENTRY_TYPE) {
-              finalized.push({
-                content: structuredClone(event.message.content),
-                details: structuredClone(event.message.details),
-              });
+              const { details } = event.message;
+              assert.ok(isRecord(details));
+              finalized.push(structuredClone(details));
             }
           });
         },
@@ -1416,6 +1415,14 @@ for (const pendingGenuine of [true, false]) {
         started = resolve;
       });
       const requests: string[] = [];
+      // Hosts can either discard the custom queue on abort or drain it through
+      // an inert cancellation turn. Only complete work after an actual delivery.
+      const respond = (context: Context) => {
+        requests.push(JSON.stringify(context.messages));
+        return finalized.at(-1)?.lifecycle === "delivered" && h.goal()?.status === "active"
+          ? complete()
+          : fauxAssistantMessage("No further goal work requested.");
+      };
       h.faux.setResponses([
         async (context) => {
           requests.push(JSON.stringify(context.messages));
@@ -1423,26 +1430,10 @@ for (const pendingGenuine of [true, false]) {
           await held;
           return fauxAssistantMessage("Initial work recorded.");
         },
-        ...(pendingGenuine
-          ? [
-              (context: Context) => {
-                requests.push(JSON.stringify(context.messages));
-                return fauxAssistantMessage("Cancelled control ignored.");
-              },
-            ]
-          : []),
-        (context) => {
-          requests.push(JSON.stringify(context.messages));
-          return complete();
-        },
-        (context) => {
-          requests.push(JSON.stringify(context.messages));
-          return fauxAssistantMessage("Verified work and user image answered.");
-        },
-        (context) => {
-          requests.push(JSON.stringify(context.messages));
-          return fauxAssistantMessage("Genuine queued input answered.");
-        },
+        respond,
+        respond,
+        respond,
+        respond,
       ]);
       const run = h.session.prompt("Initial work.");
       await ready;
@@ -1484,21 +1475,17 @@ for (const pendingGenuine of [true, false]) {
         assert.equal(h.goal()?.status, "complete");
         assert.ok(
           finalized.some(
-            (m) =>
-              (isRecord(m.details) ? m.details.deliveryId : undefined) === a.deliveryId &&
-              (isRecord(m.details) ? m.details.lifecycle : undefined) === "cancelled",
+            (details) => details.deliveryId === a.deliveryId && details.lifecycle === "cancelled",
           ),
         );
-        assert.ok(
-          finalized.some((m) => {
-            const { details } = m;
-            return (
-              isRecord(details) &&
-              details.deliveryId !== a.deliveryId &&
-              details.generation === b.generation &&
-              details.lifecycle === "delivered"
-            );
-          }),
+        const delivered = finalized.filter((details) => details.lifecycle === "delivered");
+        assert.equal(delivered.length, 1);
+        const [delivery] = delivered;
+        assert.equal(delivery?.goalId, b.goalId);
+        assert.notEqual(delivery?.deliveryId, a.deliveryId);
+        assert.equal(
+          delivery?.generation,
+          b.generation,
           "only the current activation can deliver work, including fresh recovery after native queue discard",
         );
         const calls = h.faux.state.callCount;
