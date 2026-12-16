@@ -84,7 +84,7 @@ jobs:
           echo "sha=$(git -C extension rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tree=$(git -C extension rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.22.3"
           check-latest: true
@@ -95,7 +95,7 @@ jobs:
           PM="$(jq -r '.packageManager' automation/package.json)"
           npm exec --yes --package="$PM" -- npm install --global "$PM"
       - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: fork-host-${{ needs.resolve.outputs.fork-ref }}
           path: ${{ runner.temp }}/fork-package
@@ -113,7 +113,7 @@ jobs:
             --fork-ref "$FORK_REF" --output "$RUNNER_TEMP/goal-pr-evidence"
       - name: Retain qualification evidence
         if: ${{ always() && (steps.delivery.outcome == 'success' || steps.delivery.outcome == 'failure') }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: host-qualification
           path: |
@@ -155,7 +155,7 @@ jobs:
             lanes: $lanes,
             extra: {}
           }' > qualification-receipt.json
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.receipt.outcome == 'success' }}
         with:
           name: qualification-receipt
