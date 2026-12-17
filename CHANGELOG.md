@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.7.25 - 2026-12-17
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Use native Node entry checks and refresh workflow action pins (#170) ([58b50a9](https://github.com/fitchmultz/pi-codex-goal/commit/58b50a99796eec7e6697bdd0fccee66a9cf45db4))
+
+### What's Changed
+
+- Use native Node entry checks and refresh workflow action pins by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/170
+- Adopt strict Oxlint and Oxfmt v6 and refresh package checks by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/171
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.24...v0.7.25
+
 ## 0.7.24 - 2026-12-16
 
 <!-- npm-release:unreleased:start -->
