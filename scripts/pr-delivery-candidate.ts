@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isRecord } from "../src/validation.ts";
-import { loadAutomation, requiredOption } from "./automation.ts";
+import { candidateSource, loadAutomation, requiredOption } from "./automation.ts";
 import { proveDelivery } from "./delivery-candidate-proof.ts";
 
 const { values: parsed } = parseArgs({
@@ -27,17 +26,10 @@ const values = {
   "fork-ref": requiredOption(parsed["fork-ref"], "fork-ref"),
   output: requiredOption(parsed["output"], "output"),
 };
-const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const source = candidateSource(values["source-ref"]);
 const output = resolve(values.output);
 const { isolatedEnvironment, readJson, sha256, prepareHost } = await loadAutomation(
   values.automation,
-);
-const git = spawnSync("git", ["rev-parse", "HEAD"], { cwd: source, encoding: "utf8" });
-assert.equal(git.status, 0, git.stderr);
-assert.equal(
-  git.stdout.trim(),
-  values["source-ref"],
-  "Pull-request proof must use the checked-out source",
 );
 mkdirSync(output, { recursive: false });
 const env = isolatedEnvironment(join(output, "isolation"));
@@ -87,7 +79,7 @@ proveDelivery({
   output,
   env,
 });
-assert.equal(sha256(tarball), hash, "Pull-request tarball changed during qualification");
+assert.ok(sha256(tarball) === hash, "Pull-request tarball changed during qualification");
 const report = {
   source: values["source-ref"],
   candidateSha256: hash,

@@ -91,16 +91,15 @@ for (const id of values.models.split(",")) {
     parameters: PhaseParams,
     executionMode: "sequential",
     async execute(_id, params) {
-      assert.equal(
-        params.phase,
-        phase + 1,
+      assert.ok(
+        params.phase === phase + 1,
         "test phases must be performed exactly once and in order",
       );
       phase = params.phase;
       const path = join(cwd, `phase-${phase}.txt`),
         content = `PI_GOAL_COMPACTION_PHASE_${phase}\n`;
       writeFileSync(path, content);
-      assert.equal(readFileSync(path, "utf8"), content);
+      assert.ok(readFileSync(path, "utf8") === content, `Phase artifact mismatch: ${path}`);
       const padding =
         phase === 1
           ? "\nSupplemental trace context:\n" +
@@ -324,9 +323,9 @@ for (const id of values.models.split(",")) {
     );
     assert.ok(continuations.length >= 2, "also exercise subsequent compact continuations");
     for (let i = 1; i <= 4; i++) {
-      assert.equal(
-        readFileSync(join(cwd, `phase-${i}.txt`), "utf8"),
-        `PI_GOAL_COMPACTION_PHASE_${i}\n`,
+      assert.ok(
+        readFileSync(join(cwd, `phase-${i}.txt`), "utf8") === `PI_GOAL_COMPACTION_PHASE_${i}\n`,
+        `Phase ${i} artifact changed after compaction`,
       );
     }
   } catch (cause) {

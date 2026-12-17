@@ -195,7 +195,6 @@ nodeTest(
       ctx,
     );
     runtime.onSessionCompact();
-    continuationCleared = false;
     runtime.handlePersistentAssistantError(
       { role: "assistant", stopReason: "error", errorMessage: "context_length_exceeded" },
       ctx,
