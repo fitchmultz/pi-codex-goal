@@ -2,11 +2,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isRecord } from "../src/validation.ts";
-import { requiredOption } from "./automation.ts";
+import { candidateSource, requiredOption } from "./automation.ts";
 
 const { values: parsed } = parseArgs({
   options: {
@@ -22,12 +21,9 @@ const values = {
   version: requiredOption(parsed["version"], "version"),
   output: requiredOption(parsed["output"], "output"),
 };
-const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const source = candidateSource(values["source-ref"]);
 const run = (command: string, args: string[]) =>
   spawnSync(command, args, { cwd: source, encoding: "utf8" });
-const head = run("git", ["rev-parse", "HEAD"]);
-assert.equal(head.status, 0, head.stderr);
-assert.equal(head.stdout.trim(), values["source-ref"], "Scope check must use the candidate source");
 const RUNTIME_FIELDS = [
   "type",
   "main",

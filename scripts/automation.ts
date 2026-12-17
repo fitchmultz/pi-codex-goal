@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isRecord } from "../src/validation.ts";
@@ -101,4 +102,13 @@ export async function loadAutomation(directory: string): Promise<Automation> {
 export function requiredOption(value: string | undefined, name: string): string {
   assert.ok(value !== undefined && value.length > 0, `Missing --${name}`);
   return value;
+}
+
+export function candidateSource(expected: string): string {
+  const source = resolve(import.meta.dirname, "..");
+  const git = spawnSync("git", ["rev-parse", "HEAD"], { cwd: source, encoding: "utf8" });
+  assert.equal(git.status, 0, git.stderr);
+  const actual = git.stdout.trim();
+  assert.ok(actual === expected, `Expected candidate source ${expected}, checked out ${actual}`);
+  return source;
 }

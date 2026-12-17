@@ -9,22 +9,22 @@ const SELF_TARGETS = new Set([
   "*",
 ]);
 const JS_FILE = /\.[cm]?jsx?$/i;
-const TS_ESCAPE_COMMENT = /(?:^|\r?\n)[\s/*]*@ts-(?:ignore|nocheck|expect-error)/;
+const NO_CHECK = /(?:^|[\r\n])[\s/*]*@ts-nocheck/i;
+const JS_LINE_ESCAPE = /(?:^|[\r\n])[\s/*]*@ts-(?:ignore|expect-error)/;
 
 /**
  * @param {import("@oxlint/plugins").Context} context
  * @returns {void}
  */
-function checkJsTsComments(context) {
-  if (!JS_FILE.test(context.filename)) {
-    return;
-  }
+function checkCompilerComments(context) {
+  // TypeScript recognizes mixed-case file pragmas. Native ban-ts-comment
+  // matches lowercase only and does not run on checked JavaScript.
+  const js = JS_FILE.test(context.filename);
   for (const comment of context.sourceCode.getAllComments()) {
-    if (TS_ESCAPE_COMMENT.test(comment.value)) {
+    if (NO_CHECK.test(comment.value) || (js && JS_LINE_ESCAPE.test(comment.value))) {
       context.report({
         node: comment,
-        message:
-          "TypeScript suppression comments (@ts-ignore, @ts-nocheck, @ts-expect-error) are forbidden in checked JS files.",
+        message: "TypeScript suppression comments are forbidden here.",
       });
     }
   }
@@ -38,16 +38,13 @@ const plugin = {
       create(context) {
         return {
           Program() {
-            checkJsTsComments(context);
+            checkCompilerComments(context);
             const { directives, problems } = context.sourceCode.getDisableDirectives();
             for (const problem of problems) {
               throw new Error(`${problem.message} (${context.filename})`);
             }
             for (const { node, value } of directives) {
-              const rules = value
-                .split(",")
-                .map((rule) => rule.trim())
-                .filter(Boolean);
+              const rules = value.split(/[,\s]+/).filter(Boolean);
               // These directives could suppress the diagnostic from this rule itself.
               if (rules.length === 0 || rules.some((rule) => SELF_TARGETS.has(rule))) {
                 throw new Error(`Blanket or self-targeted lint directive in ${context.filename}`);

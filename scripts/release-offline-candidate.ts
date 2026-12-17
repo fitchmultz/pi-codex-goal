@@ -1,12 +1,10 @@
 // Qualify the prepared npm bytes against the exact selected Pi hosts, without a live provider.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isRecord } from "../src/validation.ts";
-import { loadAutomation, requiredOption } from "./automation.ts";
+import { candidateSource, loadAutomation, requiredOption } from "./automation.ts";
 import { proveDelivery } from "./delivery-candidate-proof.ts";
 
 const { values: parsed } = parseArgs({
@@ -35,7 +33,6 @@ const values = {
   output: requiredOption(parsed["output"], "output"),
   "skip-delivery-proof": parsed["skip-delivery-proof"],
 };
-const source = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const artifact = resolve(values.artifact);
 const output = resolve(values.output);
 const { isolatedEnvironment, readJson, sha256, prepareHost } = await loadAutomation(
@@ -52,13 +49,7 @@ assert.equal(
   values["release-source"],
   "Candidate queue source differs from the plan",
 );
-const git = spawnSync("git", ["rev-parse", "HEAD"], { cwd: source, encoding: "utf8" });
-assert.equal(git.status, 0, git.stderr);
-assert.equal(
-  git.stdout.trim(),
-  release.source,
-  "Proof scripts must come from the candidate source",
-);
+const source = candidateSource(release.source);
 const officialReceipt = release.hosts.official;
 const forkReceipt = release.hosts.fork;
 assert.ok(isRecord(officialReceipt) && isRecord(forkReceipt) && isRecord(forkReceipt.provenance));
@@ -96,9 +87,8 @@ for (const [name, actual] of Object.entries({ official, fork })) {
     "runtimeLockSha256",
     "runtimeGraphSha256",
   ]) {
-    assert.equal(
-      actual[key],
-      expected[key],
+    assert.ok(
+      Object.is(actual[key], expected[key]),
       `${name} host ${key} differs from candidate preparation`,
     );
   }

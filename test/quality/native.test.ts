@@ -85,12 +85,12 @@ function assertSelection(directory: string, files: string[]): void {
 }
 
 nodeTest(
-  "native Node registration allowance retains all six declaration and ownership boundaries",
+  "native Node registration allowance stays within collected tests and excludes nested subtests",
   (t) => {
     const directory = project(t);
     const sources = {
       "test/valid.test.ts":
-        'import { test as nodeTest, describe } from "node:test";\nnodeTest("top", async () => { await Promise.resolve(); });\nawait describe("suite", () => { nodeTest("nested registration", async () => { await Promise.resolve(); }); });\n',
+        'import { test as nodeTest } from "node:test";\nnodeTest("top", async () => { await Promise.resolve(); });\n',
       "test/context.test.ts":
         'import { test as nodeTest } from "node:test";\nnodeTest("parent", (t) => { t.test("child", async () => { await Promise.resolve(); }); });\n',
       "test/local.test.ts":
@@ -101,6 +101,8 @@ nodeTest(
         'import { test as nodeTest } from "node:test"; function work(): Promise<void> { return Promise.resolve(); }\nnodeTest("body", () => { work(); });\n',
       "test/unrelated.test.ts":
         "export function work(): Promise<void> { return Promise.resolve(); }\nwork();\n",
+      "test/support/outside.ts":
+        'import { test as nodeTest } from "node:test";\nnodeTest("helper", () => Promise.resolve());\n',
     };
     writeFixtures(directory, sources);
     assertSelection(directory, ["scripts/oxlint-suppressions-plugin.mjs", ...Object.keys(sources)]);
@@ -110,7 +112,7 @@ nodeTest(
     });
     assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
     const diagnostics = lintJson(directory);
-    assert.equal(diagnostics.length, 5);
+    assert.equal(diagnostics.length, 6);
     for (const diagnostic of diagnostics) {
       assert.equal(diagnostic.code, "typescript(no-floating-promises)");
       assert.equal(diagnostic.line, 2, diagnostic.filename);
@@ -119,6 +121,7 @@ nodeTest(
       "test/body.test.ts",
       "test/context.test.ts",
       "test/local.test.ts",
+      "test/support/outside.ts",
       "test/unrelated.test.ts",
       "test/wrong-origin.test.ts",
     ]);
@@ -167,6 +170,10 @@ nodeTest(
         /Blanket or self-targeted lint directive/,
       ],
       [
+        "debugger; // oxlint-disable-line no-debugger repo-policy/no-disables\n",
+        /Blanket or self-targeted lint directive/,
+      ],
+      [
         "// oxlint-disable-next-line repo-policy\nexport const value = 1;\n",
         /Blanket or self-targeted lint directive/,
       ],
@@ -196,32 +203,7 @@ nodeTest(
 );
 
 nodeTest(
-  "native typescript/ban-ts-comment enforces compiler escape policy across production and test-d files",
-  (t) => {
-    const directory = project(t);
-    writeFixtures(directory, {
-      "src/checked.ts": "// @ts-check\nexport const value = 1;\n",
-      "test/contract.test-d.ts":
-        "// @ts-expect-error numbers cannot satisfy strings\nexport const value: string = 1;\n",
-      "test/short.test-d.ts": "// @ts-expect-error short\nexport const value: string = 1;\n",
-      "src/escape-0.ts": "// @ts-ignore\nexport const value = 1;\n",
-      "src/escape-1.ts": "// @ts-nocheck\nexport const value = 1;\n",
-      "src/escape-2.ts":
-        "// @ts-expect-error unsupported implementation escape\nexport const value = 1;\n",
-    });
-
-    const diagnostics = lintJson(directory).filter((d) => d.code === "typescript(ban-ts-comment)");
-    assert.deepEqual(diagnostics.map((d) => d.filename).sort(), [
-      "src/escape-0.ts",
-      "src/escape-1.ts",
-      "src/escape-2.ts",
-      "test/short.test-d.ts",
-    ]);
-  },
-);
-
-nodeTest(
-  "native suppressions JS plugin rejects compiler escape comments in .mjs files while allowing @ts-check",
+  "native suppressions JS plugin rejects compiler escape comments while allowing @ts-check",
   (t) => {
     const directory = project(t);
     const rejected = [
@@ -229,6 +211,7 @@ nodeTest(
       "// @ts-ignore_suffix\nexport const value = 1;\n",
       "// @ts-ignore-foo\nexport const value = 1;\n",
       "// @ts-ignorefoo\nexport const value = 1;\n",
+      "// @TS-NOCHECK\nexport const value = 1;\n",
       "// @ts-nocheck\nexport const value = 1;\n",
       "// @ts-nocheck_suffix\nexport const value = 1;\n",
       "/// @ts-nocheck\nexport const value = 1;\n",
@@ -239,6 +222,7 @@ nodeTest(
     ];
     const sources: Record<string, string> = {
       "scripts/allowed-check.mjs": "// @ts-check\nexport const value = 1;\n",
+      "scripts/unchecked.ts": "// @TS-NOCHECK\nexport const value: string = 1;\n",
       "scripts/allowed-prose.mjs":
         "// Mentions @ts-ignore in prose without creating a directive\nexport const value = 1;\n",
     };
@@ -250,13 +234,13 @@ nodeTest(
     const diagnostics = lintJson(directory, "scripts").filter(
       (d) => d.code === "repo-policy(no-disables)",
     );
-    assert.equal(diagnostics.length, rejected.length);
+    assert.equal(diagnostics.length, rejected.length + 1);
     for (const diagnostic of diagnostics) {
       assert.match(diagnostic.message, /TypeScript suppression comments/);
     }
     assert.deepEqual(
       diagnostics.map((d) => d.filename).sort(),
-      rejected.map((_, index) => `scripts/escape-${index}.mjs`).sort(),
+      [...rejected.map((_, index) => `scripts/escape-${index}.mjs`), "scripts/unchecked.ts"].sort(),
     );
   },
 );

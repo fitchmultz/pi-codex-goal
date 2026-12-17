@@ -23,6 +23,7 @@ const hash = createHash("sha256")
   .digest("hex");
 assert.equal(hash, release.sha256);
 assert.equal(offline.candidateSha256, hash);
+assert.ok(typeof release.source === "string");
 assert.equal(scope.source, release.source);
 assert.ok(typeof scope.required === "boolean");
 if (scope.required) {
@@ -34,6 +35,7 @@ if (scope.required) {
     const identity: unknown = offline.hosts[host];
     assert.ok(isRecord(identity));
     assert.equal(live.candidateSha256, hash);
+    assert.ok(typeof identity.cliSha256 === "string");
     assert.equal(invocation.hostCliSha256, identity.cliSha256);
   }
 }

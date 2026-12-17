@@ -11,7 +11,12 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-`npm run check` (`scripts/check.ts`, aliased by `npm run check:compat` and `prepublishOnly`) independently runs `format:check`, `lint`, `typecheck`, `policy:check` (`scripts/quality-policy.ts`), `test`, `test:quality`, and `pack:check`; `npm run check:static` runs the host-independent static gates (`format:check`, `lint`, `policy:check`, `test:quality`, `pack:check`) once in CI while `npm run check:runtime` runs `typecheck` and `test` per host lane. `scripts/oxlint-suppressions-plugin.mjs` forbids inline lint/JS-`@ts-*` disables and production-to-test imports; the only scoped rule overrides in `.oxlintrc.json` are `nodeTest` registration promises in `test/**/*.test.ts` and in-place `preparation` property mutation in `src/goal-compaction.ts`.
+`npm run check` (also `check:compat` and `prepublishOnly`) runs independent checks and fails if any fail. CI splits the same checks into two lanes:
+
+- `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `test:quality` (`test/quality/*.test.ts`) and `pack:check` once.
+- `npm run check:runtime` runs `typecheck` and `test` (`test/*.test.ts`) for each Pi host.
+
+The [policy CLI](../scripts/quality-policy.ts) compares Git source paths with the native lint and compiler file lists, checks effective options and verifies gate wiring. The [Oxlint plugin](../scripts/oxlint-suppressions-plugin.mjs) rejects inline disables, compiler escapes missed by native lint and production imports from `test/`. See the [adoption record](quality-verification.md) for profiles, verification and the compaction exception.
 
 Run tests with an empty HOME/agent profile and a short `TMPDIR` outside your home tree. Keep host-supplied runtime packages in both optional `*` `peerDependencies` and pinned `devDependencies`. When testing local checkout installs, install in only one Pi config scope at a time (see [AGENTS.md](../AGENTS.md)).
 
