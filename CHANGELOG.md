@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.7.26 - 2026-12-21
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- fix: avoid double persistent error handling on overflow error turns (#172) ([41e0af5](https://github.com/fitchmultz/pi-codex-goal/commit/41e0af5845500925e7f4fdf3ceb9efa136bde298))
+
+### What's Changed
+
+- fix: avoid double persistent error handling on overflow error turns by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/172
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.25...v0.7.26
+
 ## 0.7.25 - 2026-12-17
 
 <!-- npm-release:unreleased:start -->
