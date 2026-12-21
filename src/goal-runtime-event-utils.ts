@@ -91,7 +91,9 @@ export function handleAgentErrorMessage(
   ctx: ExtensionContext,
   context: GoalRuntimeOverflowRecoveryContext,
 ): void {
-  recordAssistantContextOverflow(message, ctx, context);
+  if (recordAssistantContextOverflow(message, ctx, context)) {
+    return;
+  }
   if (!isContextOverflowError(message.errorMessage, message.provider)) {
     context.recoveryRuntime.handlePersistentAssistantError(message, ctx);
   }
