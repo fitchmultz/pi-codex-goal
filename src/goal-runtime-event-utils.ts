@@ -72,8 +72,9 @@ export function recordAssistantContextOverflow(
   message: AssistantErrorMessage,
   ctx: ExtensionContext,
   context: GoalRuntimeOverflowRecoveryContext,
+  isOverflow = isAssistantContextOverflow(message, getContextWindow(ctx)),
 ): boolean {
-  if (!isAssistantContextOverflow(message, getContextWindow(ctx))) {
+  if (!isOverflow) {
     return false;
   }
 
@@ -90,8 +91,9 @@ export function handleAgentErrorMessage(
   message: AssistantErrorMessage,
   ctx: ExtensionContext,
   context: GoalRuntimeOverflowRecoveryContext,
+  isOverflow = isAssistantContextOverflow(message, getContextWindow(ctx)),
 ): void {
-  if (recordAssistantContextOverflow(message, ctx, context)) {
+  if (recordAssistantContextOverflow(message, ctx, context, isOverflow)) {
     return;
   }
   if (!isContextOverflowError(message.errorMessage, message.provider)) {
