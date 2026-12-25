@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.7.27 - 2026-12-25
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Test against Pi 1.11.0 (PIF-421) (#173) ([b912a95](https://github.com/fitchmultz/pi-codex-goal/commit/b912a954d0a3ab8b77f75cba7e7f8619bb41934a))
+
+### What's Changed
+
+- Test against Pi 1.11.0 (PIF-421) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/173
+- fix: use amazon-bedrock provider ID and refresh smoke docs by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/174
+- chore: bump Pi development dependencies to 1.12.0 (PIF-447) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/175
+- chore(deps): drop obsolete semver override (PIF-447) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/176
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.26...v0.7.27
+
 ## 0.7.26 - 2026-12-21
 
 <!-- npm-release:unreleased:start -->
