@@ -18,7 +18,7 @@ All install modes load TypeScript source (`extensions/index.ts` and `src/`) dire
 
 ## User commands
 
-See the [README command table](../README.md#goal-controls) for `/goal` subcommands.
+See the [README controls](../README.md#control-the-work) for `/goal` subcommands.
 
 - `/create-goal <task>` expands a plain task into a structured objective with completion checks and instructs the model to call `create_goal` with `replace_existing: true`.
 - `/goal <objective>` sets an unlimited objective directly (up to 8,000 Unicode characters; confirms before replacing an unfinished goal). Token budgets are set only via `create_goal`, not `/goal --tokens`.

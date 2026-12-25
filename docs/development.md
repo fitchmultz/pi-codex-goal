@@ -40,7 +40,7 @@ For optional live threshold-compaction verification against configured Bedrock m
 ```sh
 PI_SDK_PACKAGE="$(npm root -g)/@earendil-works/pi-coding-agent/package.json" \
   node --import ./scripts/host-sdk.ts scripts/compaction-smoke.ts --live \
-  --models global.openai.gpt-6-luna,global.anthropic.claude-haiku-5-5 \
+  --models global.openai.gpt-6.2-sol,global.anthropic.claude-haiku-5-5 \
   --output /tmp/pi-goal-compaction-smoke
 ```
 
@@ -50,7 +50,7 @@ Changes touching `src/`, `extensions/`, `prompts/`, or Pi resource declarations 
 
 ```sh
 rm -f /tmp/pi-codex-goal-slash-smoke.txt && rm -rf /tmp/pi-codex-goal-slash-smoke-session
-pi --model <model-id> --session-dir /tmp/pi-codex-goal-slash-smoke-session
+pi --model google/gemini-4-neon --session-dir /tmp/pi-codex-goal-slash-smoke-session
 # Submit (in tmux, send CSI-u Enter: $'\033[13u'):
 # /goal Create /tmp/pi-codex-goal-slash-smoke.txt containing PI_GOAL_SLASH_OK, verify the file content from the filesystem, inspect the current goal, and mark the goal complete only after verification. Final reply must include the verified file path, verified content, and final goal status.
 ```
