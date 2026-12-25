@@ -31,7 +31,7 @@ const { values } = parseArgs({
     live: { type: "boolean", default: false },
     models: {
       type: "string",
-      default: "global.openai.gpt-6-luna,global.anthropic.claude-haiku-5-5",
+      default: "global.openai.gpt-6.2-sol,global.anthropic.claude-haiku-5-5",
     },
     output: { type: "string" },
   },
@@ -60,9 +60,9 @@ function textOf(message: { content?: unknown }): string {
 }
 
 for (const id of values.models.split(",")) {
-  const selected = modelRuntime.getModel("bedrock", id);
+  const selected = modelRuntime.getModel("amazon-bedrock", id);
   if (!selected) {
-    throw new Error(`Missing configured model: bedrock/${id}`);
+    throw new Error(`Missing configured model: amazon-bedrock/${id}`);
   }
   const root = join(output, id.replaceAll("/", "-"));
   const cwd = join(root, "project"),
@@ -336,7 +336,7 @@ for (const id of values.models.split(",")) {
     session.dispose();
   }
   const result = {
-    model: `bedrock/${id}`,
+    model: `amazon-bedrock/${id}`,
     passed: error === null,
     error,
     phase,

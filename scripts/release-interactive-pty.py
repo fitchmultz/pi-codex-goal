@@ -19,7 +19,11 @@ parser.add_argument("--node", type=Path, required=True)
 parser.add_argument("--host", type=Path, required=True, help="Exact installed pi-coding-agent package directory")
 parser.add_argument("--candidate", type=Path, required=True, help="Candidate npm tarball")
 parser.add_argument("--output", type=Path, required=True, help="New private evidence directory")
-parser.add_argument("--model", default="zai/glm-5.3-flash")
+parser.add_argument(
+    "--model",
+    default="zai/glm-5.3-flash",
+    help="Z.AI model ID, optionally prefixed with zai/ (default: zai/glm-5.3-flash)",
+)
 args = parser.parse_args()
 node = args.node.resolve()
 host = args.host.resolve()
