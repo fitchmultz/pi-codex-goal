@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.7.28 - 2026-12-25
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- chore(deps): bump minimatch override to 11.0.23 (PIF-447) (#177) ([596716d](https://github.com/fitchmultz/pi-codex-goal/commit/596716d2cb453dd0caef4637071c165472546337))
+
+### What's Changed
+
+- chore(deps): bump minimatch override to 11.0.23 (PIF-447) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/177
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.27...v0.7.28
+
 ## 0.7.27 - 2026-12-25
 
 <!-- npm-release:unreleased:start -->
