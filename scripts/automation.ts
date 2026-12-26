@@ -69,6 +69,29 @@ function isHostIdentity(value: unknown): value is HostIdentity {
   );
 }
 
+/** Compare stable host identities across preparation and qualification workspaces. */
+export function verifyCandidateHosts(expected: unknown, actual: unknown): void {
+  assert.ok(isRecord(expected) && isRecord(actual));
+  for (const name of ["official", "fork"]) {
+    const receipt: unknown = expected[name];
+    const host: unknown = actual[name];
+    assert.ok(isRecord(receipt) && isHostIdentity(host), `Missing ${name} host identity`);
+    assert.equal(host.version, receipt.version, `${name} host version differs`);
+    for (const key of ["indexSha256", "cliSha256", "runtimeLockSha256", "runtimeGraphSha256"]) {
+      const hash: unknown = receipt[key];
+      assert.ok(typeof hash === "string", `${name} candidate receipt lacks ${key}`);
+      assert.match(hash, /^[0-9a-f]{64}$/, `${name} candidate receipt lacks ${key}`);
+      assert.equal(host[key], hash, `${name} host ${key} differs from candidate preparation`);
+    }
+    assert.deepEqual(host.cohort, receipt.cohort, `${name} host Pi cohort differs`);
+    assert.deepEqual(host.companions, receipt.companions, `${name} host companions differ`);
+    if (name === "fork") {
+      assert.ok(isRecord(receipt.provenance) && typeof receipt.provenance.ref === "string");
+      assert.equal(host.provenance.ref, receipt.provenance.ref, "Fork revision differs");
+    }
+  }
+}
+
 /** Adapt the selected shared automation's JavaScript API without trusting its return values. */
 export async function loadAutomation(directory: string): Promise<Automation> {
   const common: unknown = await import(

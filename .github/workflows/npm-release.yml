@@ -75,8 +75,6 @@ jobs:
       official-version: ${{ needs.plan.outputs.official-version }}
       fork-ref: ${{ needs.plan.outputs.fork-ref }}
       pr-covered: ${{ needs.coverage.outputs.covered == 'true' }}
-    secrets:
-      ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
 
   qualification:
     name: Release qualification
