@@ -90,9 +90,16 @@ nodeTest(
     }
     const result = verify(false);
     assert.equal(result.status, 0, result.stderr);
-    write("goal-evidence/fork/fullscreen/report.json", { acceptancePassed: false });
-    assert.match(verify(false).stderr, /fullscreen failed/);
     write("goal-evidence/official/identity/report.json", []);
     assert.match(verify(false).stderr, /missing identity cases/);
+    write("goal-evidence/official/identity/report.json", [{ acceptancePassed: true }]);
+    write("goal-evidence/fork/fullscreen/report.json", { acceptancePassed: false });
+    assert.match(verify(false).stderr, /fullscreen failed/);
+    write("goal-evidence/fork/fullscreen/report.json", {
+      acceptancePassed: true,
+      restorationAttempted: true,
+    });
+    write("goal-evidence/official/role/report.json", { route: "custom", extraSummaries: 0 });
+    assert.match(verify(false).stderr, /expected role cases/);
   },
 );

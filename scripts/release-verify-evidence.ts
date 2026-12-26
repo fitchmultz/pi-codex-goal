@@ -6,19 +6,24 @@ import { parseArgs } from "node:util";
 import { isRecord } from "../src/validation.ts";
 import { requiredOption, verifyCandidateHosts } from "./automation.ts";
 
+function readJson(file: string): unknown {
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
 function readMetadata(file: string): Record<string, unknown> {
-  const value: unknown = JSON.parse(readFileSync(file, "utf8"));
-  assert.ok(isRecord(value), `${file}: expected evidence object`);
+  const value = readJson(file);
+  assert.ok(isRecord(value) && !Array.isArray(value), `${file}: expected evidence object`);
   return value;
 }
 
 function verifyDelivery(directory: string): void {
-  const identity = readMetadata(join(directory, "identity/report.json"));
+  const identity = readJson(join(directory, "identity/report.json"));
   assert.ok(Array.isArray(identity) && identity.length > 0, `${directory}: missing identity cases`);
   for (const row of identity) {
     assert.ok(isRecord(row) && row.acceptancePassed === true, `${directory}: identity failed`);
   }
-  const role = readMetadata(join(directory, "role/report.json"));
+  const role = readJson(join(directory, "role/report.json"));
+  assert.ok(Array.isArray(role), `${directory}: expected role cases`);
   assert.partialDeepStrictEqual(role, [
     { route: "custom", extraSummaries: 0 },
     { route: "user", extraSummaries: 1 },
