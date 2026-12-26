@@ -4,7 +4,12 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isRecord } from "../src/validation.ts";
-import { candidateSource, loadAutomation, requiredOption } from "./automation.ts";
+import {
+  candidateSource,
+  loadAutomation,
+  requiredOption,
+  verifyCandidateHosts,
+} from "./automation.ts";
 import { proveDelivery } from "./delivery-candidate-proof.ts";
 
 const { values: parsed } = parseArgs({
@@ -72,36 +77,15 @@ const fork = await prepareHost(
   resolve(values["fork-artifact"]),
   env,
 );
-for (const [name, actual] of Object.entries({ official, fork })) {
-  const expected: unknown = release.hosts[name];
-  assert.ok(isRecord(expected));
-  for (const key of ["runtimeLockSha256", "runtimeGraphSha256"]) {
-    const hash = expected[key];
-    assert.ok(typeof hash === "string", `${name} candidate receipt lacks ${key}`);
-    assert.match(hash, /^[0-9a-f]{64}$/, `${name} candidate receipt lacks ${key}`);
-  }
-  for (const key of [
-    "version",
-    "indexSha256",
-    "cliSha256",
-    "runtimeLockSha256",
-    "runtimeGraphSha256",
-  ]) {
-    assert.ok(
-      Object.is(actual[key], expected[key]),
-      `${name} host ${key} differs from candidate preparation`,
-    );
-  }
-  assert.deepEqual(actual.cohort, expected.cohort, `${name} host Pi cohort differs`);
-  assert.deepEqual(actual.companions, expected.companions, `${name} host companions differ`);
-}
+const hosts = { official, fork };
+verifyCandidateHosts(release.hosts, hosts);
 
 if (!values["skip-delivery-proof"]) {
   proveDelivery({
     source,
     tarball,
     version: release.version,
-    hosts: { official, fork },
+    hosts,
     output,
     env,
   });
@@ -111,7 +95,7 @@ const report = {
   releaseSource: release.releaseSource,
   candidateSha256: release.sha256,
   candidateVersion: release.version,
-  hosts: { official, fork },
+  hosts,
   offline: values["skip-delivery-proof"] ? "covered-by-pr-receipt" : "passed",
 };
 writeFileSync(join(output, "report.json"), `${JSON.stringify(report, null, 2)}\n`);

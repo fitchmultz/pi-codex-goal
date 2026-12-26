@@ -46,7 +46,7 @@ PI_SDK_PACKAGE="$(npm root -g)/@earendil-works/pi-coding-agent/package.json" \
 
 ## Interactive `/goal` smoke and release gate
 
-Changes touching `src/`, `extensions/`, `prompts/`, or Pi resource declarations require interactive TUI `/goal` evidence (not `pi -p` print mode, which can exit before a queued continuation turn completes):
+For a manual `/goal` smoke test, use the interactive TUI. `pi -p` print mode can exit before a queued continuation turn completes. This manual check is separate from release qualification.
 
 ```sh
 rm -f /tmp/pi-codex-goal-slash-smoke.txt && rm -rf /tmp/pi-codex-goal-slash-smoke-session
@@ -55,4 +55,8 @@ pi --model google/gemini-4-neon --session-dir /tmp/pi-codex-goal-slash-smoke-ses
 # /goal Create /tmp/pi-codex-goal-slash-smoke.txt containing PI_GOAL_SLASH_OK, verify the file content from the filesystem, inspect the current goal, and mark the goal complete only after verification. Final reply must include the verified file path, verified content, and final goal status.
 ```
 
-During [automatic npm releases](https://github.com/fitchmultz/.github/blob/main/docs/npm-releases.md), `.github/workflows/npm-release.yml` reuses verified pull-request `qualification-receipt` artifacts via `npm-release-coverage.yml` when the runtime tree and resolved Official/Fitch Pi hosts match, `.github/workflows/release-qualification.yml` verifies candidate/host identities (running offline PTY delivery probes whenever PR coverage is absent or live evidence is required), and `scripts/release-interactive-pty.py` (using `zai/glm-5.3-flash` via `ZAI_API_KEY`) runs whenever runtime-affecting files changed since the previous release.
+[Automatic npm releases](https://github.com/fitchmultz/.github/blob/main/docs/npm-releases.md) require no live model or provider credentials. `release-qualification.yml` always verifies the candidate tarball, source and both host identities against the release plan and preparation receipt.
+
+On both Official Pi and Fitch Pi, `identity` and `role` exercise real SDK sessions. `deliver`, `restore` and `fullscreen` drive the real Pi CLI in a PTY with a deterministic offline provider. The PR workflow runs all five proofs on the packed extension before issuing a `qualification-receipt`.
+
+When `npm-release-coverage.yml` verifies that receipt for the same tree and resolved hosts, `release-offline-candidate.ts` skips only the repeated delivery proofs. Otherwise it runs all five proofs on both hosts against the retained candidate. `release-verify-evidence.ts` checks that the report matches the candidate, both hosts and the workflow's coverage decision, including the ten proof reports when run at release time.

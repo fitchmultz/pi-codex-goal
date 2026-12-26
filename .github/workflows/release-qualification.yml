@@ -28,10 +28,6 @@ on:
         required: false
         type: boolean
         default: false
-    secrets:
-      ZAI_API_KEY:
-        description: The main-protected release environment's live-model credential
-        required: false
 
 permissions:
   contents: read
@@ -41,12 +37,13 @@ jobs:
     name: Goal candidate evidence
     runs-on: ubuntu-latest
     environment: release
+    env:
+      PR_COVERED: ${{ inputs.pr-covered }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.source-ref }}
           path: extension
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,17 +68,6 @@ jobs:
         with:
           name: npm-fork-host-${{ inputs.source-ref }}
           path: ${{ runner.temp }}/fork-package
-      - name: Determine whether live interactive evidence is required
-        id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_REF: ${{ inputs.source-ref }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/goal-evidence"
-          version="$(jq -r '.version' "$RUNNER_TEMP/npm-candidate/release.json")"
-          node extension/scripts/release-live-scope.ts --repository "$GITHUB_REPOSITORY" \
-            --source-ref "$SOURCE_REF" --version "$version" --output "$RUNNER_TEMP/goal-evidence/scope.json"
-          printf 'live=%s\n' "$(jq -r '.required' "$RUNNER_TEMP/goal-evidence/scope.json")" >> "$GITHUB_OUTPUT"
       - name: Qualify the candidate against both exact host graphs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,11 +75,9 @@ jobs:
           RELEASE_SOURCE: ${{ inputs.release-source }}
           OFFICIAL_VERSION: ${{ inputs.official-version }}
           FORK_REF: ${{ inputs.fork-ref }}
-          PR_COVERED: ${{ inputs.pr-covered }}
-          LIVE_REQUIRED: ${{ steps.scope.outputs.live }}
         run: |
           extra=()
-          if [ "$PR_COVERED" = true ] && [ "$LIVE_REQUIRED" != true ]; then
+          if [ "$PR_COVERED" = true ]; then
             extra+=(--skip-delivery-proof)
           fi
           node extension/scripts/release-offline-candidate.ts \
@@ -101,19 +85,6 @@ jobs:
             --automation "$GITHUB_WORKSPACE/automation" --repository "$GITHUB_REPOSITORY" --source-ref "$SOURCE_REF" \
             --release-source "$RELEASE_SOURCE" --official-version "$OFFICIAL_VERSION" \
             --fork-ref "$FORK_REF" --output "$RUNNER_TEMP/goal-evidence" "${extra[@]}"
-      - name: Verify the real interactive goal on both hosts
-        if: steps.scope.outputs.live == 'true'
-        env:
-          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY }}
-        run: |
-          filename="$(jq -r '.filename' "$RUNNER_TEMP/npm-candidate/release.json")"
-          for host in official fork; do
-            python3 extension/scripts/release-interactive-pty.py \
-              --node "$(command -v node)" \
-              --host "$RUNNER_TEMP/goal-evidence/hosts/$host/node_modules/@earendil-works/pi-coding-agent" \
-              --candidate "$RUNNER_TEMP/npm-candidate/$filename" \
-              --output "$RUNNER_TEMP/goal-evidence/$host/live"
-          done
       - name: Bind evidence to the candidate and host identities
         run: |
           node extension/scripts/release-verify-evidence.ts --root "$RUNNER_TEMP"
@@ -124,16 +95,10 @@ jobs:
           name: goal-release-evidence-${{ inputs.source-ref }}
           path: |
             ${{ runner.temp }}/goal-evidence/report.json
-            ${{ runner.temp }}/goal-evidence/scope.json
             ${{ runner.temp }}/goal-evidence/*.log
             ${{ runner.temp }}/goal-evidence/*/identity
             ${{ runner.temp }}/goal-evidence/*/role
             ${{ runner.temp }}/goal-evidence/*/deliver
             ${{ runner.temp }}/goal-evidence/*/restore
             ${{ runner.temp }}/goal-evidence/*/fullscreen
-            ${{ runner.temp }}/goal-evidence/*/live/*.json
-            ${{ runner.temp }}/goal-evidence/*/live/*.txt
-            ${{ runner.temp }}/goal-evidence/*/live/*.ansi
-            ${{ runner.temp }}/goal-evidence/*/live/*.log
-            ${{ runner.temp }}/goal-evidence/*/live/sessions/*.jsonl
           if-no-files-found: error
