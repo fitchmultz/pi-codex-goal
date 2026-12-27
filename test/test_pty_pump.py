@@ -20,8 +20,9 @@ class PtyPumpTest(unittest.TestCase):
     @patch("scripts.pty_pump.select.select", return_value=([42], [], []))
     def test_closed_child_fails_after_one_final_check(self, select):
         for result in [b"", OSError(errno.EIO, "closed")]:
-            with self.subTest(result=result), patch(
-                "scripts.pty_pump.os.read", side_effect=[result]
+            with (
+                self.subTest(result=result),
+                patch("scripts.pty_pump.os.read", side_effect=[result]),
             ):
                 predicate = Mock(side_effect=[False, False])
                 with self.assertRaisesRegex(

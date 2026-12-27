@@ -10,7 +10,22 @@ export const STATIC_CHECKS: readonly string[] = [
 
 export const RUNTIME_CHECKS: readonly string[] = ["typecheck", "test"];
 
-export const CHECKS: readonly string[] = [...STATIC_CHECKS, ...RUNTIME_CHECKS];
+export const PYTHON_CHECKS: readonly string[] = [
+  "policy:python",
+  "lint:python",
+  "format:python:check",
+  "typecheck:python",
+  "test:python",
+];
+
+export const WORKFLOW_CHECKS: readonly string[] = ["lint:workflows"];
+
+export const CHECKS: readonly string[] = [
+  ...STATIC_CHECKS,
+  ...RUNTIME_CHECKS,
+  ...PYTHON_CHECKS,
+  ...WORKFLOW_CHECKS,
+];
 
 function checksForMode(mode: string | undefined): readonly string[] {
   switch (mode) {
@@ -20,6 +35,10 @@ function checksForMode(mode: string | undefined): readonly string[] {
       return STATIC_CHECKS;
     case "runtime":
       return RUNTIME_CHECKS;
+    case "python":
+      return PYTHON_CHECKS;
+    case "workflows":
+      return WORKFLOW_CHECKS;
     default:
       throw new Error(`Unknown check mode: ${mode}`);
   }

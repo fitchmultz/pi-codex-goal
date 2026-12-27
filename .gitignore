@@ -12,6 +12,8 @@ dist/
 .DS_Store
 .debug/
 .crabbox/
+__pycache__/
+*.py[cod]
 
 # CueLoop local/runtime state (do not commit)
 .cueloop/

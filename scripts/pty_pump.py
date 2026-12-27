@@ -4,15 +4,17 @@ import errno
 import os
 import select
 import time
+from collections.abc import Callable
+from pathlib import Path
 
 
 class PtyPump:
-    def __init__(self, fd, out):
+    def __init__(self, fd: int, out: Path) -> None:
         self.fd = fd
         self.out = out
         self.raw = bytearray()
 
-    def read(self):
+    def read(self) -> bytes:
         try:
             data = os.read(self.fd, 65536)
         except OSError as error:
@@ -22,7 +24,12 @@ class PtyPump:
         self.raw.extend(data)
         return data
 
-    def pump(self, seconds, predicate=None, label="terminal output"):
+    def pump(
+        self,
+        seconds: float,
+        predicate: Callable[[], bool] | None = None,
+        label: str = "terminal output",
+    ) -> bool:
         until = time.monotonic() + seconds
         while True:
             if predicate is not None and predicate():
@@ -45,6 +52,6 @@ class PtyPump:
                 if b"\x1b[c" in data:
                     os.write(self.fd, b"\x1b[?1;2c")
 
-    def wait_for(self, predicate, label):
+    def wait_for(self, predicate: Callable[[], bool], label: str) -> None:
         if not self.pump(30, predicate, label):
             raise RuntimeError(f"Timed out waiting for {label}; inspect {self.out}")

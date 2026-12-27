@@ -13,6 +13,7 @@ import termios
 import time
 from contextlib import suppress
 from pathlib import Path
+from typing import Any
 
 from pty_pump import PtyPump
 
@@ -73,19 +74,63 @@ env = {
     json.dumps({"argv": command, "env": env}, indent=2) + "\n"
 )
 phase_start = 0
-reaped_status = None
+reaped_status: int | None = None
+
+
+def parse_json_object(raw_line: bytes | str, source: Path) -> dict[str, Any]:
+    parsed: object = json.loads(raw_line)
+    if not isinstance(parsed, dict):
+        raise ValueError(
+            f"Expected JSON object in {source}, got {type(parsed).__name__}"
+        )
+    validated: dict[str, Any] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str):
+            raise ValueError(
+                f"Expected string keys in {source}, got {type(key).__name__}"
+            )
+        validated[key] = value
+    return validated
+
+
+def require_str(event: dict[str, Any], key: str) -> str:
+    value: object = event.get(key)
+    if not isinstance(value, str):
+        raise ValueError(f"Expected string for {key!r}, got {type(value).__name__}")
+    return value
+
+
+def require_object_list(event: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    value: object = event.get(key)
+    if not isinstance(value, list):
+        raise ValueError(f"Expected list for {key!r}, got {type(value).__name__}")
+    validated: list[dict[str, Any]] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise ValueError(
+                f"Expected object at {key!r}[{index}], got {type(item).__name__}"
+            )
+        entry: dict[str, Any] = {}
+        for item_key, item_value in item.items():
+            if not isinstance(item_key, str):
+                raise ValueError(
+                    f"Expected string keys at {key!r}[{index}], got {type(item_key).__name__}"
+                )
+            entry[item_key] = item_value
+        validated.append(entry)
+    return validated
 
 
 class TraceReader:
     """Read appended trace JSONL lines from an incremental byte offset."""
 
-    def __init__(self, path):
+    def __init__(self, path: Path) -> None:
         self.path = path
         self.offset = 0
         self.partial = b""
-        self.events = []
+        self.events: list[dict[str, Any]] = []
 
-    def read_new(self):
+    def read_new(self) -> bool:
         try:
             with self.path.open("rb") as handle:
                 handle.seek(0, os.SEEK_END)
@@ -104,10 +149,10 @@ class TraceReader:
         self.partial = lines.pop()
         for line in lines:
             if line.strip():
-                self.events.append(json.loads(line))
+                self.events.append(parse_json_object(line, self.path))
         return True
 
-    def all(self):
+    def all(self) -> list[dict[str, Any]]:
         self.read_new()
         return self.events
 
@@ -115,7 +160,7 @@ class TraceReader:
 trace_reader = TraceReader(trace)
 
 
-def stop_child(pid):
+def stop_child(pid: int) -> int:
     global reaped_status
     if reaped_status is not None:
         return reaped_status
@@ -138,21 +183,21 @@ def stop_child(pid):
     return reaped_status
 
 
-def capture(name):
+def capture(name: str) -> None:
     global phase_start
     (out / (name + ".ansi")).write_bytes(raw[phase_start:])
     phase_start = len(raw)
 
 
-def events():
+def events() -> list[dict[str, Any]]:
     return trace_reader.all()
 
 
-def send(text):
+def send(text: str) -> None:
     os.write(fd, text.encode() + b"\x1b[13u")
 
 
-def wait_for_exit(timeout):
+def wait_for_exit(timeout: float) -> int | None:
     global reaped_status
     until = time.monotonic() + timeout
     while time.monotonic() < until:
@@ -248,20 +293,39 @@ ansi = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 queued_control = ansi.sub("", (out / "queued-control.ansi").read_text(errors="replace"))
 queued = ansi.sub("", (out / "queued.ansi").read_text(errors="replace"))
 delivered = ansi.sub("", (out / "delivered.ansi").read_text(errors="replace"))
-editor = [e["text"] for e in events() if e["type"] == "editor-snapshot"]
-providers = [e["messages"] for e in events() if e["type"] == "provider"]
+editor = [
+    require_str(e, "text") for e in events() if e.get("type") == "editor-snapshot"
+]
+providers = [
+    require_object_list(e, "messages") for e in events() if e.get("type") == "provider"
+]
 provider_text = json.dumps(providers)
 forbidden = re.compile(r"<pi_goal_(?:delivery|continuation)\b")
 journals = [
-    json.loads(line)
+    parse_json_object(line, path)
     for path in (out / "sessions").glob("*.jsonl")
     for line in path.read_text().splitlines()
+    if line.strip()
 ]
-content = [
-    entry.get("content", entry.get("message", {}).get("content"))
-    for entry in journals
-    if entry["type"] in ("message", "custom_message")
-]
+content: list[Any] = []
+for entry in journals:
+    if entry.get("type") in ("message", "custom_message"):
+        message_dict: dict[str, Any] | None = None
+        if "message" in entry:
+            raw_message: object = entry["message"]
+            if not isinstance(raw_message, dict):
+                raise ValueError(
+                    f"Expected object 'message' in journal entry, got {type(raw_message).__name__}"
+                )
+            message_dict = raw_message
+        if "content" in entry:
+            content.append(entry["content"])
+        else:
+            if message_dict is None:
+                raise ValueError(
+                    "Expected 'content' or object 'message' in journal entry"
+                )
+            content.append(message_dict.get("content"))
 report = {
     "automatedFollowUpRow": "Follow-up:" in queued_control,
     "genuineFollowUpRow": "Follow-up: KEEP_QUEUED_NATIVE_USER" in queued,

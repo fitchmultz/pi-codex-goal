@@ -4,19 +4,20 @@
 
 ## Local setup and policy gates
 
-Requires Node.js `>=24.22.3 <25 || >=26.13.1` and the `npm` version in `packageManager`:
+Requires Node.js `>=24.22.3 <25 || >=26.13.1`, the `npm` version in `packageManager`, and for the full `npm run check` gate: `python3` (3.15 per `.python-version`), `ruff`, `ty`, `shellcheck`, and `actionlint`:
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 ```
 
-`npm run check` (also `check:compat` and `prepublishOnly`) runs independent checks and fails if any fail. CI splits the same checks into two lanes:
+`npm run check` (also `check:compat` and `prepublishOnly`) runs independent checks and fails if any fail. CI splits the same checks across three lanes:
 
-- `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `test:quality` (`test/quality/*.test.ts`) and `pack:check` once.
+- `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `test:quality` (`test/quality/*.test.ts`), and `pack:check` once in the shared fleet `static` job.
 - `npm run check:runtime` runs `typecheck` and `test` (`test/*.test.ts`) for each Pi host.
+- `npm run check:python` and `npm run check:workflows` run `policy:python`, `ruff check .`, `ruff format --check .`, `ty check --error-on-warning --output-format concise`, `python3 -m unittest discover -s test -p 'test_*.py'`, and `lint:workflows` (`actionlint` with `shellcheck`) in `pi-compatibility.yml`'s `python-workflows` job using checksum-verified tool binaries.
 
-The [policy CLI](../scripts/quality-policy.ts) compares Git source paths with the native lint and compiler file lists, checks effective options and verifies gate wiring. The [Oxlint plugin](../scripts/oxlint-suppressions-plugin.mjs) rejects inline disables, compiler escapes missed by native lint and production imports from `test/`. See the [adoption record](quality-verification.md) for profiles, verification and the compaction exception.
+The [policy CLI](../scripts/quality-policy.ts) compares Git source paths with the native lint and compiler file lists, checks effective options, verifies Python and workflow configuration coverage, and validates gate wiring. The [Oxlint plugin](../scripts/oxlint-suppressions-plugin.mjs) rejects inline disables, compiler escapes missed by native lint, and production imports from `test/`. See the [adoption record](quality-verification.md) for profiles and verification evidence.
 
 Run tests with an empty HOME/agent profile and a short `TMPDIR` outside your home tree. Keep host-supplied runtime packages in both optional `*` `peerDependencies` and pinned `devDependencies`. When testing local checkout installs, install in only one Pi config scope at a time (see [AGENTS.md](../AGENTS.md)).
 
