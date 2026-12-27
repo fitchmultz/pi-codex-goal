@@ -44,10 +44,9 @@ export interface GoalStateController {
   ) => GoalResult;
   flushGoalPersistence: GoalPersistence["flushGoalPersistence"];
   getGoal: () => ThreadGoal | null;
-  isCurrentActiveGoalId: (goalId: string) => boolean;
   maybeFlushRuntimePersistence: GoalPersistence["maybeFlushRuntimePersistence"];
   pauseForAbort: (ctx: ExtensionContext) => void;
-  pauseForRecovery: (ctx: StatusContext, recoveryReason: string) => void;
+  pauseForRecovery: (ctx: StatusContext | null, recoveryReason: string) => void;
   persistHostOverflowUserReset: (needsReset: boolean) => void;
   reloadFromSession: (ctx: ExtensionContext) => void;
   resumePausedGoal: (ctx: StatusContext) => void;
@@ -70,11 +69,6 @@ class StateController implements GoalStateController {
   }
 
   getGoal = (): ThreadGoal | null => this.deps.persistence.getGoal();
-
-  isCurrentActiveGoalId = (goalId: string): boolean => {
-    const goal = this.getGoal();
-    return goal?.goalId === goalId && goal.status === "active";
-  };
 
   applyGoalTransition = (request: GoalTransitionRequest, ctx: StatusContext | null): boolean => {
     const previous = this.getGoal();
@@ -179,11 +173,13 @@ class StateController implements GoalStateController {
     this.applyGoalTransition({ kind: "abort_pause" }, ctx);
   };
 
-  pauseForRecovery = (ctx: StatusContext, recoveryReason: string): void => {
+  pauseForRecovery = (ctx: StatusContext | null, recoveryReason: string): void => {
     const goal = this.getGoal();
     if (goal?.status === "paused") {
       this.deps.getRecoveryState().setRecoveryPausedAttention(recoveryReason);
-      this.deps.refreshUi(ctx);
+      if (ctx) {
+        this.deps.refreshUi(ctx);
+      }
       return;
     }
     if (!goal || goal.status !== "active") {

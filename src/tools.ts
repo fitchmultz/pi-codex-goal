@@ -128,6 +128,9 @@ export function registerGoalTools(pi: ExtensionAPI, host: ToolHost): void {
     parameters: createGoalParams(policy),
     executionMode: "sequential",
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+      if (typeof params.objective !== "string") {
+        throwToolError("Objective must be a string.");
+      }
       const current = host.getGoal();
       const tokenBudget = toolTokenBudget(params.token_budget, policy);
       const shouldReplaceExisting =

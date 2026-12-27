@@ -162,6 +162,37 @@ nodeTest("reconstructGoal requires a non-empty reason for blocked and waiting go
   }
 });
 
+nodeTest(
+  "journal replay bounds goal text and timestamps without rejecting Unicode or legacy IDs",
+  () => {
+    const goal = { ...createThreadGoal("😀".repeat(8_000), 1, 0), goalId: "legacy" };
+    const set = setEntry(goal, "tool", 0);
+    assert.deepEqual(reconstructGoal([journalEntry(set)]).goal, goal);
+    for (const fields of [
+      { goalId: "" },
+      { objective: "  " },
+      { objective: `${goal.objective}x` },
+      { createdAt: -1 },
+      { updatedAt: 0.5 },
+    ]) {
+      assert.equal(
+        reconstructGoal([journalEntry({ ...set, goal: { ...goal, ...fields } })]).goal,
+        null,
+      );
+    }
+    const compact = runtimeUsageEntry(goal, 0);
+    for (const entry of [
+      { ...compact, updatedAt: Number.MAX_SAFE_INTEGER + 1 },
+      { ...compact, goalId: "" },
+      clearEntry("", "command", 0),
+      clearEntry(goal.goalId, "command", -1),
+      hostOverflowCapResetEntry(true, 0.5),
+    ]) {
+      assert.equal(Value.Check(goalCustomEntrySchema, entry), false);
+    }
+  },
+);
+
 nodeTest("journal validation rejects out-of-range counters in snapshots and compact usage", () => {
   const goal = createThreadGoal("finish", 500_000, 1);
   for (const usage of [

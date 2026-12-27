@@ -100,7 +100,10 @@ const terminalProviderLimitErrors = [
   "insufficient_quota 429",
   "available balance",
   "quota exceeded",
-  "billing",
+  "You exceeded your current quota, please check your plan and billing details",
+  "billing_hard_limit_reached",
+  "Billing hard limit has been reached",
+  "billing limit exceeded",
   "GoUsageLimitError",
   "FreeUsageLimitError",
   "Monthly usage limit reached",
@@ -124,7 +127,19 @@ nodeTest("provider-limit classifier recognizes only quota and usage-limit errors
     false,
   );
   assert.equal(isProviderLimitError("invalid api key"), false);
+  assert.equal(isProviderLimitError("billing"), false);
+  assert.equal(isProviderLimitError("billing address invalid"), false);
   assert.equal(isProviderLimitError(), false);
+});
+
+nodeTest("provider signatures and recovery attention contain only plain text", () => {
+  const reason = "\x1b[31merror\x1b[0m\x1b]0;hidden\x07\x00\x85now";
+  assert.equal(failureSignature(`${reason}\ntrace`), "error now");
+  assert.equal(recoveryAttentionMessage(reason), recoveryAttentionMessage("error now"));
+  assert.equal(
+    recoveryPendingAttentionMessage(reason),
+    recoveryPendingAttentionMessage("error now"),
+  );
 });
 
 nodeTest(

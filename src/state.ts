@@ -42,8 +42,12 @@ export interface ApplyUsageOptions {
   accountBudgetLimited?: boolean;
 }
 
-export function unixSeconds(): number {
+function unixSeconds(): number {
   return Math.floor(Date.now() / 1000);
+}
+
+export function goalUpdatedAt(current: ThreadGoal): number {
+  return Math.max(current.updatedAt, unixSeconds());
 }
 
 export function cloneUsage(usage: GoalUsage): GoalUsage {
@@ -187,8 +191,8 @@ export function hostOverflowCapResetEntry(active: boolean, at = unixSeconds()): 
 
 function hasRequiredGoalReason(goal: ThreadGoal): boolean {
   return (
-    (goal.status !== "blocked" || Boolean(goal.blockedReason?.trim())) &&
-    (goal.status !== "waiting" || Boolean(goal.waitingReason?.trim()))
+    (goal.status !== "blocked" || goal.blockedReason !== undefined) &&
+    (goal.status !== "waiting" || goal.waitingReason !== undefined)
   );
 }
 
@@ -365,7 +369,7 @@ function suspendGoal(
     goal.blockedReason = reason.trim();
     delete goal.waitingReason;
   }
-  goal.updatedAt = unixSeconds();
+  goal.updatedAt = goalUpdatedAt(current);
   return {
     ok: true,
     message: waiting
@@ -419,7 +423,7 @@ export function updateGoalStatus(
     const goal = cloneGoal(current);
     goal.status = "complete";
     delete goal.waitingReason;
-    goal.updatedAt = unixSeconds();
+    goal.updatedAt = goalUpdatedAt(current);
     return {
       ok: true,
       message: "Goal marked complete.",
@@ -435,7 +439,7 @@ export function updateGoalStatus(
   } else {
     goal.status = statusAfterBudgetLimit(status, goal.usage.tokensUsed, goal.tokenBudget);
   }
-  goal.updatedAt = unixSeconds();
+  goal.updatedAt = goalUpdatedAt(current);
 
   return {
     ok: true,
@@ -483,7 +487,7 @@ export function applyUsage(
     ...current,
     usage: { ...current.usage, tokensUsed, activeSeconds },
     status: statusAfterBudgetLimit(current.status, tokensUsed, tokenBudget),
-    updatedAt: unixSeconds(),
+    updatedAt: goalUpdatedAt(current),
   };
 
   const crossedBudget =

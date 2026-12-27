@@ -5,6 +5,7 @@ import { formatGoalSummary } from "./format.ts";
 import type { StatusContext } from "./goal-runtime-status.ts";
 import type { GoalDeliveryKind } from "./goal-delivery.ts";
 import { canResumeGoal, replaceGoal, updateGoalStatus } from "./state.ts";
+import { terminalText } from "./terminal-text.ts";
 import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
 
 export interface CommandHost {
@@ -53,7 +54,7 @@ async function copyGoal(
   if (!result.ok) {
     ctx.ui.notify(
       result.message !== undefined && result.message.length > 0
-        ? `Could not copy goal objective: ${result.message}`
+        ? `Could not copy goal objective: ${terminalText(result.message)}`
         : "Could not copy goal objective.",
       "error",
     );
@@ -95,7 +96,7 @@ async function setGoalObjective(
     }
     const shouldReplace = await ctx.ui.confirm(
       "Replace goal?",
-      `Current goal:\n${current.objective}\n\nNew goal:\n${objective}`,
+      `Current goal:\n${terminalText(current.objective)}\n\nNew goal:\n${terminalText(objective)}`,
     );
     if (!shouldReplace) {
       ctx.ui.notify("Goal unchanged.");

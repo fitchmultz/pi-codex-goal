@@ -12,7 +12,14 @@ import { CONTINUATION_RETRY_MS } from "./runtime-config.ts";
 import type { StaleQueuedWorkGuard } from "./stale-queued-work-guard.ts";
 import type { ThreadGoal } from "./types.ts";
 
+export type ScheduleGoalTimer = (
+  ctx: ExtensionContext,
+  delayMs: number,
+  run: () => void,
+) => ReturnType<typeof setTimeout>;
+
 interface ContinuationSchedulerDeps {
+  scheduleTimer: ScheduleGoalTimer;
   deliveries: Pick<GoalDeliveries, "send">;
   getGoal: () => ThreadGoal | null;
   getRecoveryState: () => GoalRecoveryMachineState;
@@ -175,13 +182,12 @@ class ContinuationScheduler {
 
     this.continuationScheduledFor = goalId;
     this.continuationScheduledDelayMs = delayMs;
-    this.continuationTimer = setTimeout(() => {
+    this.continuationTimer = this.deps.scheduleTimer(ctx, delayMs, () => {
       this.continuationTimer = null;
       this.continuationScheduledFor = null;
       this.continuationScheduledDelayMs = null;
       this.maybeContinue(ctx);
-    }, delayMs);
-    this.continuationTimer.unref();
+    });
   };
 
   maybeContinue = (ctx: ExtensionContext, duringAgentEnd = false): void => {
@@ -250,8 +256,11 @@ class ContinuationScheduler {
         return;
       }
       if (!ctx.isIdle() || ctx.hasPendingMessages()) {
-        this.postCompactContinuationTimer = setTimeout(runFallback, CONTINUATION_RETRY_MS);
-        this.postCompactContinuationTimer.unref();
+        this.postCompactContinuationTimer = this.deps.scheduleTimer(
+          ctx,
+          CONTINUATION_RETRY_MS,
+          runFallback,
+        );
         return;
       }
       if (options.prepareContinuation && !options.prepareContinuation()) {
@@ -260,7 +269,10 @@ class ContinuationScheduler {
       this.maybeContinue(ctx);
     };
 
-    this.postCompactContinuationTimer = setTimeout(runFallback, CONTINUATION_RETRY_MS);
-    this.postCompactContinuationTimer.unref();
+    this.postCompactContinuationTimer = this.deps.scheduleTimer(
+      ctx,
+      CONTINUATION_RETRY_MS,
+      runFallback,
+    );
   };
 }

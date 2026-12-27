@@ -1,6 +1,5 @@
-import { replaceControlCharacters, stripTerminalSequences } from "@earendil-works/pi-tui";
-
 import { formatRecoveryAttention, type RecoveryAttention } from "./recovery.ts";
+import { terminalLine, terminalText } from "./terminal-text.ts";
 import type { GoalStatus, ThreadGoal } from "./types.ts";
 
 const COMPACT_TOKEN_UNITS = [
@@ -117,7 +116,7 @@ export function formatGoalSummary(goal: ThreadGoal | null): string {
 
   const lines = [
     `Status: ${statusLabel(goal.status)}`,
-    `Objective: ${goal.objective}`,
+    `Objective: ${terminalText(goal.objective)}`,
     `Time used: ${formatDuration(goal.usage.activeSeconds)}`,
     `Tokens used: ${formatTokenValue(goal.usage.tokensUsed)}`,
   ];
@@ -126,11 +125,11 @@ export function formatGoalSummary(goal: ThreadGoal | null): string {
     lines.push(`Token budget: ${formatTokenValue(goal.tokenBudget)}`);
   }
   if (goal.status === "blocked") {
-    lines.push(`Blocked on: ${String(goal.blockedReason)}`);
+    lines.push(`Blocked on: ${terminalText(goal.blockedReason ?? "")}`);
   }
 
   if (goal.status === "waiting") {
-    lines.push(`Waiting for: ${String(goal.waitingReason)}`);
+    lines.push(`Waiting for: ${terminalText(goal.waitingReason ?? "")}`);
   }
 
   lines.push(`Hint: ${commandHint(goal.status)}`);
@@ -142,11 +141,7 @@ export function formatGoalObjective(goal: ThreadGoal | null): string | undefined
     return undefined;
   }
 
-  // Objectives are untrusted text, not terminal markup. Keep the widget on one line.
-  const objective = replaceControlCharacters(stripTerminalSequences(goal.objective))
-    .replace(/\s+/g, " ")
-    .trim();
-  return `Goal (${statusLabel(goal.status)}): ${objective}`;
+  return `Goal (${statusLabel(goal.status)}): ${terminalLine(goal.objective)}`;
 }
 
 function compactBudgetUsage(goal: ThreadGoal): string {
@@ -171,12 +166,8 @@ function formatGoalInterruption(
         : null;
     case "blocked":
       return "Goal blocked (/goal for reason; /goal resume)";
-    case "waiting": {
-      const reason = replaceControlCharacters(stripTerminalSequences(goal.waitingReason ?? ""))
-        .replace(/\s+/g, " ")
-        .trim();
-      return `Goal waiting: ${reason} (/goal resume)`;
-    }
+    case "waiting":
+      return `Goal waiting: ${terminalLine(goal.waitingReason ?? "")} (/goal resume)`;
     case "active":
     case "complete":
       return null;
