@@ -201,6 +201,24 @@ nodeTest("footer clock does not recreate the objective row and stops on pause", 
   assert.equal(h.footerStatuses.length, count);
 });
 
+nodeTest("session_shutdown stops the footer clock even if the journal append fails", async (t) => {
+  const h = await createRuntimeHarness();
+  t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 1_000 });
+  await h.runCommand("ship it");
+  await h.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: Date.now() });
+  const beforeTick = h.footerStatuses.length;
+  t.mock.timers.tick(1_000);
+  assert.equal(h.footerStatuses.length, beforeTick + 1);
+
+  h.entries.push = () => {
+    throw new Error("journal append failed");
+  };
+  await assert.rejects(h.emit("session_shutdown", sessionShutdownEvent()), /journal append failed/);
+  const afterShutdown = h.footerStatuses.length;
+  t.mock.timers.tick(1_000);
+  assert.equal(h.footerStatuses.length, afterShutdown);
+});
+
 nodeTest(
   "waiting keeps the objective and safe reason visible without a footer clock; waking restarts it",
   (t) => {
