@@ -46,7 +46,7 @@ export interface GoalStateController {
   getGoal: () => ThreadGoal | null;
   maybeFlushRuntimePersistence: GoalPersistence["maybeFlushRuntimePersistence"];
   pauseForAbort: (ctx: ExtensionContext) => void;
-  pauseForRecovery: (ctx: StatusContext, recoveryReason: string) => void;
+  pauseForRecovery: (ctx: StatusContext | null, recoveryReason: string) => void;
   persistHostOverflowUserReset: (needsReset: boolean) => void;
   reloadFromSession: (ctx: ExtensionContext) => void;
   resumePausedGoal: (ctx: StatusContext) => void;
@@ -173,11 +173,13 @@ class StateController implements GoalStateController {
     this.applyGoalTransition({ kind: "abort_pause" }, ctx);
   };
 
-  pauseForRecovery = (ctx: StatusContext, recoveryReason: string): void => {
+  pauseForRecovery = (ctx: StatusContext | null, recoveryReason: string): void => {
     const goal = this.getGoal();
     if (goal?.status === "paused") {
       this.deps.getRecoveryState().setRecoveryPausedAttention(recoveryReason);
-      this.deps.refreshUi(ctx);
+      if (ctx) {
+        this.deps.refreshUi(ctx);
+      }
       return;
     }
     if (!goal || goal.status !== "active") {

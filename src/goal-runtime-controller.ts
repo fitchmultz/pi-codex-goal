@@ -16,6 +16,7 @@ import { createGoalStateController } from "./goal-state-controller.ts";
 import { createProviderLimitAutoResumeScheduler } from "./provider-limit-auto-resume.ts";
 import { createGoalRecoveryRuntime } from "./recovery-runtime.ts";
 import { recoveryPhaseNeedsUserStartTurn } from "./recovery-machine.ts";
+import { recoveryPausedAttentionMessage } from "./recovery.ts";
 import { goalWithLiveUsage, updateGoalStatus } from "./state.ts";
 import { terminalText } from "./terminal-text.ts";
 import { registerGoalTools } from "./tools.ts";
@@ -113,23 +114,37 @@ class RuntimeController {
       try {
         run();
       } catch (error) {
-        this.providerLimitAutoResume.clear();
-        this.continuation.clearPostCompactContinuationFallback();
-        try {
-          this.stateController.pauseForRecovery(ctx, timerErrorMessage(error));
-        } catch (pauseError) {
-          // A failed journal append still leaves the paused snapshot in memory.
-          this.status.refreshUi(ctx);
-          ctx.ui.notify(
-            `Could not save the paused goal: ${timerErrorMessage(pauseError)}`,
-            "error",
-          );
-        }
+        this.recoverTimerFailure(ctx, timerErrorMessage(error));
       }
     }, delayMs);
     timer.unref();
     return timer;
   };
+
+  private recoverTimerFailure(ctx: ExtensionContext, reason: string): void {
+    this.providerLimitAutoResume.clear();
+    this.continuation.clearPostCompactContinuationFallback();
+    let notice: string | undefined;
+    try {
+      this.stateController.pauseForRecovery(null, reason);
+    } catch (pauseError) {
+      // A failed journal append still leaves the paused snapshot in memory.
+      notice = `Could not save the paused goal: ${timerErrorMessage(pauseError)}`;
+    }
+    try {
+      this.status.refreshUi(ctx);
+    } catch {
+      this.status.stopStatusRefresh();
+      notice ??= recoveryPausedAttentionMessage(reason);
+    }
+    if (notice !== undefined) {
+      try {
+        ctx.ui.notify(notice, "error");
+      } catch {
+        // A disconnected UI cannot report the failure from a timer.
+      }
+    }
+  }
 
   private readonly clearActiveAccounting = (): void => {
     this.runtimeState.accounting.activeGoalId = null;

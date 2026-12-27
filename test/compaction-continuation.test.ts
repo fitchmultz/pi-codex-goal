@@ -43,6 +43,41 @@ for (const willRetry of [false, true]) {
   );
 }
 
+for (const persistent of [false, true]) {
+  nodeTest(
+    `recovery keeps a saved pause when setStatus throws (persistent=${persistent})`,
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const harness = await createRuntimeHarness();
+      await startQueuedContinuation(harness);
+      await harness.emit("session_compact", sessionCompactEvent());
+      harness.sentMessages.push = () => {
+        throw new Error("delivery failed");
+      };
+      let refreshes = 0;
+      harness.ui.setStatus = () => {
+        refreshes += 1;
+        if (persistent || refreshes === 1) {
+          throw new Error("footer unavailable");
+        }
+      };
+      const notices: string[] = [];
+      harness.ui.notify = (message) => {
+        notices.push(message);
+        if (persistent) {
+          throw new Error("notifications unavailable");
+        }
+      };
+      t.mock.timers.tick(CONTINUATION_RETRY_MS);
+      assert.equal(harness.snapshot().goal?.status, "paused");
+      assert.equal(refreshes, 1);
+      assert.equal(notices.length, 1);
+      assert.match(notices[0] ?? "", /delivery failed.*\/goal resume/);
+      assert.doesNotMatch(notices[0] ?? "", /Could not save/);
+    },
+  );
+}
+
 nodeTest(
   "a failed recovery write reports the journal error and preserves the in-memory pause",
   async (t) => {
