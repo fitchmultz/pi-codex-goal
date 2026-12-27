@@ -199,24 +199,27 @@ class SessionEventHandlers {
   }) satisfies ExtensionHandler<SessionCompactFailedEvent>;
 
   onSessionShutdown = (async (_event, ctx) => {
-    this.deps.deliveries.invalidate();
-    this.deps.continuation.clearPostCompactContinuationFallback();
-    this.deps.providerLimitAutoResume.clear();
-    this.deps.continuation.clearContinuationTimer();
-    applyStaleQueuedWorkEffects(
-      this.deps.runtimeState.staleQueuedWorkGuard.planSessionShutdown().effects,
-      ctx,
-      this.deps,
-    );
+    try {
+      this.deps.deliveries.invalidate();
+      this.deps.continuation.clearPostCompactContinuationFallback();
+      this.deps.providerLimitAutoResume.clear();
+      this.deps.continuation.clearContinuationTimer();
+      applyStaleQueuedWorkEffects(
+        this.deps.runtimeState.staleQueuedWorkGuard.planSessionShutdown().effects,
+        ctx,
+        this.deps,
+      );
 
-    this.deps.goalAccounting.accountProgress(ctx, false, 0, true);
-    this.deps.stateController.flushGoalPersistence("runtime");
-    if (hasPendingRecoveryAttention(this.deps)) {
-      pauseForPendingRecoveryShutdown(ctx, this.deps);
-    } else {
-      this.deps.resetErrorRecovery();
+      this.deps.goalAccounting.accountProgress(ctx, false, 0, true);
+      this.deps.stateController.flushGoalPersistence("runtime");
+      if (hasPendingRecoveryAttention(this.deps)) {
+        pauseForPendingRecoveryShutdown(ctx, this.deps);
+      } else {
+        this.deps.resetErrorRecovery();
+      }
+    } finally {
+      this.deps.status.stopStatusRefresh();
     }
-    this.deps.status.stopStatusRefresh();
   }) satisfies ExtensionHandler<SessionShutdownEvent>;
 }
 

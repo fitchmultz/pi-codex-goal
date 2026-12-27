@@ -21,12 +21,12 @@ Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`wi
 
 ## Invariants and gotchas
 
-On Mitch's machines, the active install is the global Git checkout at `~/.pi/agent/git/github.com/fitchmultz/pi-codex-goal`. Never leave project-local installs (`pi install -l ...`) in this repository's `.pi/settings.json`, as duplicate registrations conflict on `get_goal`, `create_goal`, and `update_goal`. Run install-path smoke checks in an isolated temp directory (passing `--approve` when loading isolated `.pi/settings.json`).
+Never leave project-local installs (`pi install -l ...`) in this repository's `.pi/settings.json`, as duplicate registrations conflict on `get_goal`, `create_goal`, and `update_goal`. Run install-path smoke checks in an isolated temp directory (passing `--approve` when loading isolated `.pi/settings.json`).
 
 - `src/goal-delivery.ts` owns all automated follow-ups via public `sendMessage` (`customType: "pi-codex-goal"`, `display: false`, `triggerTurn: true`, `deliverAs: "followUp"`) with `{ goalId, generation, deliveryId, kind, lifecycle }` metadata; never parse user text or reintroduce marker envelopes to infer ownership.
 - Per-loop `agent_end` drives guarded goal continuation (never replace it with notification-only `agent_settled`). Account assistant `input + output` tokens once from persisted `turn_end` messages rather than unappended `message_end` drafts.
 - `test/package-manifest.test.ts` pins the prompt frontmatter, creation instructions and completion audit. Treat prompt edits as behavior changes.
-- Follow the [Strict Oxlint and Oxfmt Engineering Standard](https://fitchhub.com/standards/oxlint-oxfmt.md) and [local adoption record](docs/quality-verification.md). Keep rules in `.oxlintrc.json`, not a second verifier. No inline lint directives or bulk suppressions.
+- Follow the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md), [Strict Oxlint and Oxfmt Engineering Standard](https://fitchhub.com/standards/oxlint-oxfmt.md) and [local adoption record](docs/quality-verification.md). Keep rules in `.oxlintrc.json`, not a second verifier. No inline lint directives or bulk suppressions.
 - Reserve `nodeTest` for module-level registration in collected suites. Await or return nested `t.test` calls.
 
 ## Verification
