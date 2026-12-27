@@ -14,6 +14,8 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from pty_pump import PtyPump
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
     "--host", type=Path, required=True, help="Exact pi-coding-agent package directory"
@@ -70,7 +72,6 @@ env = {
 (out / "invocation.json").write_text(
     json.dumps({"argv": command, "env": env}, indent=2) + "\n"
 )
-raw = bytearray()
 phase_start = 0
 reaped_status = None
 
@@ -137,33 +138,6 @@ def stop_child(pid):
     return reaped_status
 
 
-def pump(seconds, predicate=None):
-    until = time.monotonic() + seconds
-    while True:
-        if predicate is not None and predicate():
-            return True
-        now = time.monotonic()
-        if now >= until:
-            return False if predicate is not None else None
-        timeout = min(0.01 if predicate is not None else 0.05, until - now)
-        if select.select([fd], [], [], timeout)[0]:
-            try:
-                data = os.read(fd, 65536)
-            except OSError:
-                return predicate() if predicate is not None else None
-            if not data:
-                return predicate() if predicate is not None else None
-            raw.extend(data)
-            # Respond only to terminal capability queries.
-            if b"\x1b[6n" in data:
-                os.write(fd, b"\x1b[1;1R")
-            if b"\x1b[c" in data:
-                os.write(fd, b"\x1b[?1;2c")
-        trace_reader.read_new()
-        if predicate is not None and predicate():
-            return True
-
-
 def capture(name):
     global phase_start
     (out / (name + ".ansi")).write_bytes(raw[phase_start:])
@@ -172,19 +146,6 @@ def capture(name):
 
 def events():
     return trace_reader.all()
-
-
-def wait_for(predicate, label):
-    until = time.monotonic() + 30
-    while time.monotonic() < until:
-        if predicate():
-            return
-        remaining = until - time.monotonic()
-        if remaining <= 0:
-            break
-        if pump(min(0.1, remaining), predicate):
-            return
-    raise RuntimeError("Timed out waiting for " + label + "; inspect " + str(out))
 
 
 def send(text):
@@ -196,12 +157,7 @@ def wait_for_exit(timeout):
     until = time.monotonic() + timeout
     while time.monotonic() < until:
         if select.select([fd], [], [], 0.02)[0]:
-            try:
-                data = os.read(fd, 65536)
-            except OSError:
-                data = b""
-            if data:
-                raw.extend(data)
+            terminal.read()
         ended, status = os.waitpid(pid, os.WNOHANG)
         if ended:
             reaped_status = status
@@ -214,38 +170,41 @@ if pid == 0:
     os.chdir(out / "project")
     os.execve(command[0], command, env)
 
+terminal = PtyPump(fd, out)
+raw = terminal.raw
+
 try:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
-    wait_for(
+    terminal.wait_for(
         lambda: any(e["type"] == "ready" for e in events()), "native session_start"
     )
-    pump(0.5)
+    terminal.pump(0.5)
     capture("startup")
     send("/goal Verify native offline delivery ownership")
-    wait_for(
+    terminal.wait_for(
         lambda: any(e.get("phase") == "held" for e in events()), "held provider request"
     )
-    pump(0.5)
+    terminal.pump(0.5)
     capture("working")
     send("/goal pause")
-    wait_for(lambda: b"Goal marked paused." in raw, "paused goal confirmation")
+    terminal.wait_for(lambda: b"Goal marked paused." in raw, "paused goal confirmation")
     send("/goal resume")
-    wait_for(
+    terminal.wait_for(
         lambda: b"Goal follow-up queued." in raw,
         "resumed goal confirmation",
     )
-    pump(0.5)
+    terminal.pump(0.5)
     capture("queued-control")
     # Queue real input using native Alt+Enter. Goal controls must not share its row.
     os.write(fd, b"KEEP_QUEUED_NATIVE_USER\x1b[13;3u")
-    wait_for(
+    terminal.wait_for(
         lambda: b"Follow-up: KEEP_QUEUED_NATIVE_USER" in raw,
         "native genuine follow-up row",
     )
     capture("queued")
     if args.restore:
         os.write(fd, b"KEEP_EXISTING_EDITOR_DRAFT")
-        wait_for(
+        terminal.wait_for(
             lambda: b"KEEP_EXISTING_EDITOR_DRAFT" in raw,
             "editor draft rendered",
         )
@@ -253,24 +212,24 @@ try:
         os.write(
             fd, b"\x1b[1;3A"
         )  # native Alt+Up, not a call to a private restore method
-        wait_for(
+        terminal.wait_for(
             lambda: len(raw) > restored_from,
             "queued follow-up restored to editor",
         )
         os.write(fd, b"\x1b[121;6u")  # supported extension shortcut: ctrl+shift+y
-        wait_for(
+        terminal.wait_for(
             lambda: any(e["type"] == "editor-snapshot" for e in events()),
             "editor snapshot",
         )
         capture("restored-editor")
         os.write(fd, b"\x1b[13u")
-        pump(0.5)
+        terminal.pump(0.5)
         capture("resubmitted")
     send("/proof-release")
-    wait_for(
+    terminal.wait_for(
         lambda: any(e["type"] == "settled" for e in events()), "native final settlement"
     )
-    pump(0.5)
+    terminal.pump(0.5)
     capture("delivered")
     send("/quit")
     wait_for_exit(1.5)
