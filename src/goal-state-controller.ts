@@ -44,7 +44,6 @@ export interface GoalStateController {
   ) => GoalResult;
   flushGoalPersistence: GoalPersistence["flushGoalPersistence"];
   getGoal: () => ThreadGoal | null;
-  isCurrentActiveGoalId: (goalId: string) => boolean;
   maybeFlushRuntimePersistence: GoalPersistence["maybeFlushRuntimePersistence"];
   pauseForAbort: (ctx: ExtensionContext) => void;
   pauseForRecovery: (ctx: StatusContext, recoveryReason: string) => void;
@@ -70,11 +69,6 @@ class StateController implements GoalStateController {
   }
 
   getGoal = (): ThreadGoal | null => this.deps.persistence.getGoal();
-
-  isCurrentActiveGoalId = (goalId: string): boolean => {
-    const goal = this.getGoal();
-    return goal?.goalId === goalId && goal.status === "active";
-  };
 
   applyGoalTransition = (request: GoalTransitionRequest, ctx: StatusContext | null): boolean => {
     const previous = this.getGoal();

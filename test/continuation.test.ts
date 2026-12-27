@@ -6,6 +6,7 @@ import { mock, test as nodeTest } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 
 import { formatFooterStatus } from "../src/format.ts";
+import { PROVIDER_LIMIT_AUTO_RESUME_MS } from "../src/runtime-config.ts";
 import { setEntry } from "../src/state.ts";
 import { CUSTOM_ENTRY_TYPE, goalCustomEntrySchema } from "../src/types.ts";
 import {
@@ -39,6 +40,18 @@ function assistantToolUseMessage(
     })),
   };
 }
+
+nodeTest("create_goal rejects malformed objectives before replacing a goal", async () => {
+  const harness = await createRuntimeHarness();
+  await harness.runTool("create_goal", { objective: "keep" });
+  for (const objective of [undefined, null, 12]) {
+    await assert.rejects(
+      harness.runTool("create_goal", { objective, replace_existing: true }),
+      /Objective must be a string/,
+    );
+  }
+  assert.equal(harness.snapshot().goal?.objective, "keep");
+});
 
 nodeTest("aborted turns pause goals and do not queue continuation", async () => {
   const harness = await createRuntimeHarness();
@@ -938,6 +951,27 @@ nodeTest("session shutdown cancels deferred session_compact continuations", asyn
   } finally {
     mock.timers.reset();
   }
+});
+
+nodeTest("auto-resume journal failure leaves the goal paused and manually resumable", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const harness = await createRuntimeHarness();
+  await harness.runCommand("ship it");
+  harness.clearSentMessages();
+  await emitPersistentAssistantError(harness, 0, "usage limit has been reached");
+  const append = harness.entries.push;
+  harness.entries.push = () => {
+    throw new Error("journal append failed");
+  };
+  t.mock.timers.tick(PROVIDER_LIMIT_AUTO_RESUME_MS);
+  assert.match(harness.footerStatuses.at(-1) ?? "", /journal append failed.*\/goal resume/);
+  assert.equal(harness.snapshot().goal?.status, "paused");
+  harness.entries.push = append;
+  t.mock.timers.tick(PROVIDER_LIMIT_AUTO_RESUME_MS);
+  assert.equal(harness.sentMessages.length, 0);
+  await harness.runCommand("resume");
+  assert.equal(harness.sentMessages.length, 1);
+  assert.equal(harness.snapshot().goal?.status, "active");
 });
 
 nodeTest("provider-limit pauses schedule auto-resume", async () => {

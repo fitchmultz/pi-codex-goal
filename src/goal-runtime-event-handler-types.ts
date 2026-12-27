@@ -3,7 +3,6 @@ import type {
   AgentStartEvent,
   BeforeAgentStartEvent,
   ContextEvent,
-  ExtensionAPI,
   ExtensionContext,
   ExtensionEvent,
   ExtensionHandler,
@@ -85,9 +84,9 @@ export interface GoalRuntimeContinuationPort {
 export interface GoalAccountingPort {
   accountProgress: (
     ctx: ExtensionContext,
-    includeActiveElapsed: boolean,
+    allowBudgetSteering: boolean,
     completedTurnTokens: number,
-    forceFlush?: boolean,
+    accountBudgetLimited?: boolean,
   ) => void;
   beginAccounting: () => void;
 }
@@ -118,7 +117,7 @@ export interface GoalRuntimeInputContextHandlerContext extends StaleQueuedWorkEf
   >;
   stateController: Pick<
     GoalStateController,
-    "getGoal" | "isCurrentActiveGoalId" | "persistHostOverflowUserReset" | "resumeWaitingGoal"
+    "getGoal" | "persistHostOverflowUserReset" | "resumeWaitingGoal"
   >;
   continuation: GoalRuntimeContinuationPort;
   goalAccounting: Pick<GoalAccountingPort, "beginAccounting">;
@@ -218,7 +217,6 @@ export interface GoalRuntimeOverflowRecoveryContext {
 
 export interface GoalRuntimeEventContext {
   deliveries: GoalDeliveries;
-  pi: ExtensionAPI;
   runtimeState: GoalRuntimeState;
   stateController: GoalStateController;
   continuation: GoalRuntimeContinuationPort;

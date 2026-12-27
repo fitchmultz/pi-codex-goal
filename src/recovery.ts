@@ -1,6 +1,7 @@
 import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi-ai";
 
 import { assistantMessageForOverflowCheck } from "./recovery-adapters.ts";
+import { terminalLine, terminalText } from "./terminal-text.ts";
 
 export const CONTEXT_OVERFLOW_SIGNATURE = "context_overflow";
 
@@ -78,9 +79,11 @@ export function isContextOverflowError(
 export function isProviderLimitError(errorMessage?: string): boolean {
   const message = errorMessage ?? "";
   return (
-    /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded|billing/i.test(
+    /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|usage limit has been reached|available balance|insufficient_quota|out of budget|quota exceeded/i.test(
       message,
     ) ||
+    /\bexceeded\b.{0,30}\bquota\b/i.test(message) ||
+    /\bbilling[ _](?:hard[ _])?limit[ _](?:has been )?(?:reached|exceeded)\b/i.test(message) ||
     // A rotation explanation can report shared depletion with or without a provider error prefix.
     /\bChatGPT rotation: [^\r\n]*\b(?:reported a usage limit earlier|is depleted per CodexBar)\b/i.test(
       message,
@@ -125,7 +128,7 @@ export function failureSignature(errorMessage?: string): string {
   }
   const message = (errorMessage ?? "unknown_error").trim();
   const firstLine = message.split("\n")[0] ?? message;
-  return normalizeTransientSignature(firstLine);
+  return normalizeTransientSignature(terminalText(firstLine));
 }
 
 /** Resets transient retry counters when the failure signature changes; overflow compaction attempts are independent. */
@@ -156,11 +159,11 @@ export function createRecoveryPausedAttention(reason: string): RecoveryAttention
 }
 
 export function recoveryPendingAttentionMessage(reason: string): string {
-  return `Goal recovery pending (${reason}); ${RECOVERY_PENDING_ATTENTION_SUFFIX}`;
+  return `Goal recovery pending (${terminalLine(reason)}); ${RECOVERY_PENDING_ATTENTION_SUFFIX}`;
 }
 
 export function recoveryPausedAttentionMessage(reason: string): string {
-  return `Goal needs attention (${reason}). Use /goal resume to continue.`;
+  return `Goal needs attention (${terminalLine(reason)}). Use /goal resume to continue.`;
 }
 
 export function formatRecoveryAttention(attention: RecoveryAttention | null): string | null {

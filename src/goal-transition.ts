@@ -3,7 +3,7 @@ import {
   mergeGoalTransitionEffects,
   type GoalTransitionEffect,
 } from "./goal-transition-effects.ts";
-import { cloneGoal, goalsEquivalent, statusAfterBudgetLimit, unixSeconds } from "./state.ts";
+import { cloneGoal, goalsEquivalent, goalUpdatedAt, statusAfterBudgetLimit } from "./state.ts";
 import type { GoalEntrySource, GoalStatus, ThreadGoal } from "./types.ts";
 
 export {
@@ -153,7 +153,7 @@ function deriveGoalWithStatus(current: ThreadGoal, status: GoalStatus): ThreadGo
   const next = cloneGoal(current);
   next.status = statusAfterBudgetLimit(status, next.usage.tokensUsed, next.tokenBudget);
   delete next.waitingReason;
-  next.updatedAt = unixSeconds();
+  next.updatedAt = goalUpdatedAt(current);
   return next;
 }
 

@@ -37,16 +37,17 @@ export const goalStatusSchema = Type.Union([
 ]);
 export type GoalStatus = Static<typeof goalStatusSchema>;
 
+const nonBlankStringSchema = Type.String({ pattern: "\\S" });
 export const threadGoalSchema = Type.Object({
-  goalId: Type.String(),
-  objective: Type.String(),
+  goalId: nonBlankStringSchema,
+  objective: Type.String({ pattern: "\\S", maxLength: MAX_OBJECTIVE_CHARS }),
   status: goalStatusSchema,
-  blockedReason: Type.Optional(Type.String()),
-  waitingReason: Type.Optional(Type.String()),
+  blockedReason: Type.Optional(nonBlankStringSchema),
+  waitingReason: Type.Optional(nonBlankStringSchema),
   tokenBudget: Type.Union([Type.Null(), persistedTokenBudgetSchema]),
   usage: goalUsageSchema,
-  createdAt: Type.Number(),
-  updatedAt: Type.Number(),
+  createdAt: nonNegativeSafeIntSchema,
+  updatedAt: nonNegativeSafeIntSchema,
 });
 export type ThreadGoal = Static<typeof threadGoalSchema>;
 
@@ -58,7 +59,7 @@ const goalEntrySourceSchema = Type.Union([
 ]);
 export type GoalEntrySource = Static<typeof goalEntrySourceSchema>;
 
-const journalEntryFields = { version: Type.Literal(1), at: Type.Number() };
+const journalEntryFields = { version: Type.Literal(1), at: nonNegativeSafeIntSchema };
 export const goalCustomEntrySchema = Type.Union([
   Type.Object({
     ...journalEntryFields,
@@ -70,16 +71,16 @@ export const goalCustomEntrySchema = Type.Union([
     ...journalEntryFields,
     kind: Type.Literal("usage"),
     source: runtimeSource,
-    goalId: Type.String(),
+    goalId: nonBlankStringSchema,
     status: runtimeUsageGoalStatusSchema,
     usage: goalUsageSchema,
-    updatedAt: Type.Number(),
+    updatedAt: nonNegativeSafeIntSchema,
   }),
   Type.Object({
     ...journalEntryFields,
     kind: Type.Literal("clear"),
     source: goalEntrySourceSchema,
-    clearedGoalId: Type.Union([Type.Null(), Type.String()]),
+    clearedGoalId: Type.Union([Type.Null(), nonBlankStringSchema]),
   }),
   Type.Object({
     ...journalEntryFields,

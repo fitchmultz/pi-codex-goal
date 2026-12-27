@@ -10,6 +10,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 
 import { filterGoalCompactionInput } from "./goal-compaction.ts";
+import { terminalText } from "./terminal-text.ts";
 import {
   recoveryPhaseBlocksContinuation,
   recoveryPhaseNeedsUserStartTurn,
@@ -115,7 +116,7 @@ class SessionEventHandlers {
     if (event.reason === "resume" && pausedGoal && ctx.hasUI) {
       const shouldResume = await ctx.ui.confirm(
         "Resume paused goal?",
-        `Goal: ${pausedGoal.objective}`,
+        `Goal: ${terminalText(pausedGoal.objective)}`,
       );
       if (shouldResume) {
         this.deps.resumeGoalWithContinuation(pausedGoal.goalId, "runtime", ctx);

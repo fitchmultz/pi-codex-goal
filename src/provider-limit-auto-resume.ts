@@ -1,13 +1,16 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ScheduleGoalTimer } from "./continuation-scheduler.ts";
 import { CONTINUATION_RETRY_MS, PROVIDER_LIMIT_AUTO_RESUME_MS } from "./runtime-config.ts";
 
 interface ProviderLimitAutoResumeDeps {
-  onTimer: (goalId: string) => boolean;
+  scheduleTimer: ScheduleGoalTimer;
+  resume: (goalId: string, ctx: ExtensionContext) => void;
 }
 
 interface ProviderLimitAutoResumeScheduler {
   clear: () => void;
   isScheduledFor: (goalId: string) => boolean;
-  schedule: (goalId: string) => void;
+  schedule: (goalId: string, ctx: ExtensionContext) => void;
 }
 
 export function createProviderLimitAutoResumeScheduler(
@@ -26,30 +29,23 @@ export function createProviderLimitAutoResumeScheduler(
     }
   };
 
-  const scheduleTimer = (goalId: string, delayMs: number): void => {
+  const schedule = (goalId: string, ctx: ExtensionContext): void => {
+    clear();
     const timerGeneration = generation;
     scheduledGoalId = goalId;
-    timer = setTimeout(() => {
-      timer = null;
+    const run = (): void => {
       if (timerGeneration !== generation || scheduledGoalId !== goalId) {
         return;
       }
-      if (!deps.onTimer(goalId)) {
-        if (timerGeneration === generation && scheduledGoalId === goalId) {
-          scheduleTimer(goalId, CONTINUATION_RETRY_MS);
-        }
+      if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+        timer = deps.scheduleTimer(ctx, CONTINUATION_RETRY_MS, run);
         return;
       }
-      if (timerGeneration === generation && scheduledGoalId === goalId) {
-        scheduledGoalId = null;
-      }
-    }, delayMs);
-    timer.unref();
-  };
-
-  const schedule = (goalId: string): void => {
-    clear();
-    scheduleTimer(goalId, PROVIDER_LIMIT_AUTO_RESUME_MS);
+      timer = null;
+      scheduledGoalId = null;
+      deps.resume(goalId, ctx);
+    };
+    timer = deps.scheduleTimer(ctx, PROVIDER_LIMIT_AUTO_RESUME_MS, run);
   };
 
   const isScheduledFor = (goalId: string): boolean => scheduledGoalId === goalId;

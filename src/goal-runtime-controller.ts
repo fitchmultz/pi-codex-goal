@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { registerGoalCommand } from "./commands.ts";
-import { createContinuationScheduler } from "./continuation-scheduler.ts";
+import { createContinuationScheduler, type ScheduleGoalTimer } from "./continuation-scheduler.ts";
 import { assistantTurnTokensForToolCall, createGoalAccounting } from "./goal-accounting.ts";
 import { createGoalDeliveries, type GoalDeliveryKind } from "./goal-delivery.ts";
 import { createGoalPersistence } from "./goal-persistence.ts";
@@ -17,8 +17,13 @@ import { createProviderLimitAutoResumeScheduler } from "./provider-limit-auto-re
 import { createGoalRecoveryRuntime } from "./recovery-runtime.ts";
 import { recoveryPhaseNeedsUserStartTurn } from "./recovery-machine.ts";
 import { goalWithLiveUsage, updateGoalStatus } from "./state.ts";
+import { terminalText } from "./terminal-text.ts";
 import { registerGoalTools } from "./tools.ts";
 import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
+
+function timerErrorMessage(error: unknown): string {
+  return terminalText(error instanceof Error ? error.message : String(error));
+}
 
 export interface GoalRuntimeController extends GoalRuntimeEventHandlers {
   getGoalForDisplay: () => ThreadGoal | null;
@@ -58,7 +63,6 @@ class RuntimeController {
   private readonly runtimeState = createGoalRuntimeState();
   private readonly persistence: ReturnType<typeof createGoalPersistence>;
   private readonly deliveries: ReturnType<typeof createGoalDeliveries>;
-  private autoResumeContext: ExtensionContext | null = null;
   private readonly providerLimitAutoResume: ReturnType<
     typeof createProviderLimitAutoResumeScheduler
   >;
@@ -72,16 +76,9 @@ class RuntimeController {
     this.persistence = createGoalPersistence({ pi: this.pi });
     this.deliveries = createGoalDeliveries(this.pi, this.persistence.getGoal);
     this.providerLimitAutoResume = createProviderLimitAutoResumeScheduler({
-      onTimer: (goalId) => {
-        if (
-          !this.autoResumeContext ||
-          !this.autoResumeContext.isIdle() ||
-          this.autoResumeContext.hasPendingMessages()
-        ) {
-          return false;
-        }
-        this.resumeGoalWithContinuation(goalId, "runtime", this.autoResumeContext);
-        return true;
+      scheduleTimer: this.scheduleTimer,
+      resume: (goalId, ctx) => {
+        this.resumeGoalWithContinuation(goalId, "runtime", ctx);
       },
     });
     this.status = createGoalRuntimeStatus({
@@ -91,6 +88,7 @@ class RuntimeController {
       isProviderLimitAutoResumeScheduled: this.providerLimitAutoResume.isScheduledFor,
     });
     this.continuation = createContinuationScheduler({
+      scheduleTimer: this.scheduleTimer,
       deliveries: this.deliveries,
       getGoal: () => this.persistence.getGoal(),
       getRecoveryState: () => this.runtimeState.recoveryState,
@@ -109,6 +107,30 @@ class RuntimeController {
     });
     this.recoveryRuntime = this.createRecoveryRuntime();
   }
+
+  private readonly scheduleTimer: ScheduleGoalTimer = (ctx, delayMs, run) => {
+    const timer = setTimeout(() => {
+      try {
+        run();
+      } catch (error) {
+        this.providerLimitAutoResume.clear();
+        this.continuation.clearPostCompactContinuationFallback();
+        try {
+          this.stateController.pauseForRecovery(ctx, timerErrorMessage(error));
+        } catch (pauseError) {
+          // A failed journal append still leaves the paused snapshot in memory.
+          this.status.refreshUi(ctx);
+          ctx.ui.notify(
+            `Could not save the paused goal: ${timerErrorMessage(pauseError)}`,
+            "error",
+          );
+        }
+      }
+    }, delayMs);
+    timer.unref();
+    return timer;
+  };
+
   private readonly clearActiveAccounting = (): void => {
     this.runtimeState.accounting.activeGoalId = null;
     this.runtimeState.accounting.lastAccountedAt = null;
@@ -163,8 +185,7 @@ class RuntimeController {
       refreshUi: this.status.refreshUi,
       maybeContinue: this.continuation.maybeContinue,
       scheduleProviderLimitAutoResume: (goalId, ctx) => {
-        this.autoResumeContext = ctx;
-        this.providerLimitAutoResume.schedule(goalId);
+        this.providerLimitAutoResume.schedule(goalId, ctx);
         this.status.refreshUi(ctx);
       },
     });
@@ -241,7 +262,6 @@ class RuntimeController {
 
   getEventHandlers = (): GoalRuntimeEventHandlers =>
     createGoalRuntimeEventHandlers({
-      pi: this.pi,
       deliveries: this.deliveries,
       runtimeState: this.runtimeState,
       stateController: this.stateController,

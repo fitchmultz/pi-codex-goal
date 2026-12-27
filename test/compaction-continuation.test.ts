@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mock, test as nodeTest } from "node:test";
+import { CONTINUATION_RETRY_MS } from "../src/runtime-config.ts";
 
 import {
   createRuntimeHarness,
@@ -18,6 +19,54 @@ async function startQueuedContinuation(harness: RuntimeHarness): Promise<void> {
 
   await deliverQueuedMessage(harness, queued);
 }
+
+for (const willRetry of [false, true]) {
+  nodeTest(
+    `timed continuation delivery failure pauses for resume (willRetry=${willRetry})`,
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const harness = await createRuntimeHarness();
+      await startQueuedContinuation(harness);
+      const send = harness.sentMessages.push;
+      harness.sentMessages.push = () => {
+        throw new Error("\x1b[31mdelivery failed\x1b[0m");
+      };
+      await harness.emit("session_compact", sessionCompactEvent({ willRetry }));
+      t.mock.timers.tick(CONTINUATION_RETRY_MS);
+      assert.equal(harness.snapshot().goal?.status, "paused");
+      assert.match(harness.footerStatuses.at(-1) ?? "", /delivery failed\).*\/goal resume/);
+      harness.sentMessages.push = send;
+      await harness.runCommand("resume");
+      assert.equal(harness.sentMessages.length, 1);
+      assert.equal(harness.snapshot().goal?.status, "active");
+    },
+  );
+}
+
+nodeTest(
+  "a failed recovery write reports the journal error and preserves the in-memory pause",
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const harness = await createRuntimeHarness();
+    await startQueuedContinuation(harness);
+    await harness.emit("session_compact", sessionCompactEvent());
+    const notices: string[] = [];
+    harness.ui.notify = (message) => {
+      notices.push(message);
+    };
+    harness.sentMessages.push = () => {
+      throw new Error("delivery failed");
+    };
+    harness.entries.push = () => {
+      throw new Error("\x1b[31mdisk full\x1b[0m");
+    };
+    t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    assert.deepEqual(notices, ["Could not save the paused goal: disk full"]);
+    assert.match(harness.footerStatuses.at(-1) ?? "", /delivery failed.*\/goal resume/);
+    await harness.runCommand("");
+    assert.match(notices.at(-1) ?? "", /Status: paused/);
+  },
+);
 
 nodeTest(
   "willRetry session compaction falls back after grace when host retry never starts",

@@ -185,6 +185,42 @@ for (const mode of ["rpc", "json", "print"] as const) {
   });
 }
 
+nodeTest(
+  "goal notices and dialogs render plain text without changing saved objectives",
+  async () => {
+    const h = await createRuntimeHarness();
+    const notices: string[] = [];
+    const dialogs: string[] = [];
+    h.ui.notify = (message) => {
+      notices.push(message);
+    };
+    h.ui.confirm = async (_title, message) => {
+      dialogs.push(message);
+      return false;
+    };
+    const text = "\x1b[31mship\x1b[0m\x1b]0;hidden\x07\r\n  - [ ] test\x9bnow\n\t- [ ] deploy";
+    const checklist = "ship\n  - [ ] test now\n   - [ ] deploy";
+    await h.runCommand(text);
+    await h.runCommand(`new ${text}`);
+    await h.runCommand("pause");
+    await h.reloadSession("resume");
+    assert.deepEqual(dialogs, [
+      `Current goal:\n${checklist}\n\nNew goal:\nnew ${checklist}`,
+      `Goal: ${checklist}`,
+    ]);
+    for (const status of ["blocked", "waiting"]) {
+      await h.runTool("update_goal", { status, reason: `review ${text}` });
+      await h.runCommand("");
+      const summary = notices.at(-1) ?? "";
+      assert.ok(summary.includes(`Objective: ${checklist}\n`));
+      const label = status === "blocked" ? "Blocked on" : "Waiting for";
+      assert.ok(summary.includes(`${label}: review ${checklist}\n`));
+      assert.equal(h.snapshot().goal?.objective, text);
+      await h.runCommand("resume");
+    }
+  },
+);
+
 nodeTest("footer clock does not recreate the objective row and stops on pause", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const h = createStatusHarness();

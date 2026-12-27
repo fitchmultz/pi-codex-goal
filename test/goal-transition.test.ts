@@ -8,7 +8,7 @@ import {
   type GoalTransitionEffect,
   type GoalTransitionPlan,
 } from "../src/goal-transition.ts";
-import { cloneGoal, createThreadGoal } from "../src/state.ts";
+import { applyUsage, cloneGoal, createThreadGoal, updateGoalStatus } from "../src/state.ts";
 import type { GoalStatus, ThreadGoal } from "../src/types.ts";
 
 function effectTypes(effects: readonly GoalTransitionEffect[]): string[] {
@@ -41,6 +41,23 @@ function withUnixTime<T>(unixSeconds: number, run: () => T): T {
     Date.now = originalNow;
   }
 }
+
+nodeTest("backward clock adjustment preserves usage and monotonic goal timestamps", () => {
+  const current = createThreadGoal("ship it", null, 100);
+  withUnixTime(90, () => {
+    const nextGoal = applyUsage(current, 42, -10).goal;
+    assert.ok(nextGoal);
+    const plan = planGoalTransition(current, { kind: "runtime_accounting", nextGoal });
+    assert.equal(plan.nextGoal?.usage.tokensUsed, 42);
+    assert.equal(plan.nextGoal.updatedAt, 100);
+    const paused = planGoalTransition(nextGoal, { kind: "abort_pause" }).nextGoal;
+    assert.equal(paused?.updatedAt, 100);
+    assert.equal(planGoalTransition(paused, { kind: "resume_active" }).nextGoal?.updatedAt, 100);
+    for (const status of ["paused", "blocked", "waiting", "complete"] as const) {
+      assert.equal(updateGoalStatus(nextGoal, status, "review").goal?.updatedAt, 100);
+    }
+  });
+});
 
 type CommandSetTableCase = {
   label: string;
