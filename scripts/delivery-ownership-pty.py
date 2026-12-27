@@ -14,6 +14,8 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from pty_pump import PtyPump
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument(
     "--host", type=Path, required=True, help="Exact pi-coding-agent package directory"
@@ -70,13 +72,56 @@ env = {
 (out / "invocation.json").write_text(
     json.dumps({"argv": command, "env": env}, indent=2) + "\n"
 )
-raw = bytearray()
 phase_start = 0
+reaped_status = None
+
+
+class TraceReader:
+    """Read appended trace JSONL lines from an incremental byte offset."""
+
+    def __init__(self, path):
+        self.path = path
+        self.offset = 0
+        self.partial = b""
+        self.events = []
+
+    def read_new(self):
+        try:
+            with self.path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() < self.offset:
+                    self.offset = 0
+                    self.partial = b""
+                    self.events = []
+                handle.seek(self.offset)
+                chunk = handle.read()
+        except FileNotFoundError:
+            return False
+        if not chunk:
+            return False
+        self.offset += len(chunk)
+        lines = (self.partial + chunk).split(b"\n")
+        self.partial = lines.pop()
+        for line in lines:
+            if line.strip():
+                self.events.append(json.loads(line))
+        return True
+
+    def all(self):
+        self.read_new()
+        return self.events
+
+
+trace_reader = TraceReader(trace)
 
 
 def stop_child(pid):
+    global reaped_status
+    if reaped_status is not None:
+        return reaped_status
     ended, status = os.waitpid(pid, os.WNOHANG)
     if ended:
+        reaped_status = status
         return status
     with suppress(ProcessLookupError):
         os.kill(pid, signal.SIGTERM)
@@ -84,29 +129,13 @@ def stop_child(pid):
     while time.monotonic() < deadline:
         ended, status = os.waitpid(pid, os.WNOHANG)
         if ended:
+            reaped_status = status
             return status
         time.sleep(0.05)
     with suppress(ProcessLookupError):
         os.kill(pid, signal.SIGKILL)
-    return os.waitpid(pid, 0)[1]
-
-
-def pump(seconds):
-    until = time.monotonic() + seconds
-    while time.monotonic() < until:
-        if select.select([fd], [], [], 0.05)[0]:
-            try:
-                data = os.read(fd, 65536)
-            except OSError:
-                return
-            if not data:
-                return
-            raw.extend(data)
-            # Respond only to terminal capability queries.
-            if b"\x1b[6n" in data:
-                os.write(fd, b"\x1b[1;1R")
-            if b"\x1b[c" in data:
-                os.write(fd, b"\x1b[?1;2c")
+    reaped_status = os.waitpid(pid, 0)[1]
+    return reaped_status
 
 
 def capture(name):
@@ -116,25 +145,24 @@ def capture(name):
 
 
 def events():
-    return (
-        [json.loads(line) for line in trace.read_text().splitlines()]
-        if trace.exists()
-        else []
-    )
-
-
-def wait_for(predicate, label):
-    until = time.monotonic() + 30
-    while time.monotonic() < until:
-        pump(0.1)
-        if predicate():
-            return
-    raise RuntimeError("Timed out waiting for " + label + "; inspect " + str(out))
+    return trace_reader.all()
 
 
 def send(text):
     os.write(fd, text.encode() + b"\x1b[13u")
-    pump(0.5)
+
+
+def wait_for_exit(timeout):
+    global reaped_status
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        if select.select([fd], [], [], 0.02)[0]:
+            terminal.read()
+        ended, status = os.waitpid(pid, os.WNOHANG)
+        if ended:
+            reaped_status = status
+            return status
+    return None
 
 
 pid, fd = pty.fork()
@@ -142,51 +170,69 @@ if pid == 0:
     os.chdir(out / "project")
     os.execve(command[0], command, env)
 
+terminal = PtyPump(fd, out)
+raw = terminal.raw
+
 try:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 140, 0, 0))
-    wait_for(
+    terminal.wait_for(
         lambda: any(e["type"] == "ready" for e in events()), "native session_start"
     )
-    pump(0.5)
+    terminal.pump(0.5)
     capture("startup")
     send("/goal Verify native offline delivery ownership")
-    wait_for(
+    terminal.wait_for(
         lambda: any(e.get("phase") == "held" for e in events()), "held provider request"
     )
+    terminal.pump(0.5)
     capture("working")
     send("/goal pause")
+    terminal.wait_for(lambda: b"Goal marked paused." in raw, "paused goal confirmation")
     send("/goal resume")
+    terminal.wait_for(
+        lambda: b"Goal follow-up queued." in raw,
+        "resumed goal confirmation",
+    )
+    terminal.pump(0.5)
     capture("queued-control")
     # Queue real input using native Alt+Enter. Goal controls must not share its row.
     os.write(fd, b"KEEP_QUEUED_NATIVE_USER\x1b[13;3u")
-    wait_for(
+    terminal.wait_for(
         lambda: b"Follow-up: KEEP_QUEUED_NATIVE_USER" in raw,
         "native genuine follow-up row",
     )
     capture("queued")
     if args.restore:
         os.write(fd, b"KEEP_EXISTING_EDITOR_DRAFT")
-        pump(0.2)
+        terminal.wait_for(
+            lambda: b"KEEP_EXISTING_EDITOR_DRAFT" in raw,
+            "editor draft rendered",
+        )
+        restored_from = len(raw)
         os.write(
             fd, b"\x1b[1;3A"
         )  # native Alt+Up, not a call to a private restore method
-        pump(0.5)
+        terminal.wait_for(
+            lambda: len(raw) > restored_from,
+            "queued follow-up restored to editor",
+        )
         os.write(fd, b"\x1b[121;6u")  # supported extension shortcut: ctrl+shift+y
-        wait_for(
+        terminal.wait_for(
             lambda: any(e["type"] == "editor-snapshot" for e in events()),
             "editor snapshot",
         )
         capture("restored-editor")
         os.write(fd, b"\x1b[13u")
-        pump(0.5)
+        terminal.pump(0.5)
         capture("resubmitted")
     send("/proof-release")
-    wait_for(
+    terminal.wait_for(
         lambda: any(e["type"] == "settled" for e in events()), "native final settlement"
     )
-    pump(0.5)
+    terminal.pump(0.5)
     capture("delivered")
     send("/quit")
+    wait_for_exit(1.5)
 finally:
     exit_code = None
     try:
@@ -199,9 +245,9 @@ finally:
         (out / "terminal.ansi").write_bytes(raw)
 
 ansi = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
-queued_control = ansi.sub("", (out / "queued-control.ansi").read_text())
-queued = ansi.sub("", (out / "queued.ansi").read_text())
-delivered = ansi.sub("", (out / "delivered.ansi").read_text())
+queued_control = ansi.sub("", (out / "queued-control.ansi").read_text(errors="replace"))
+queued = ansi.sub("", (out / "queued.ansi").read_text(errors="replace"))
+delivered = ansi.sub("", (out / "delivered.ansi").read_text(errors="replace"))
 editor = [e["text"] for e in events() if e["type"] == "editor-snapshot"]
 providers = [e["messages"] for e in events() if e["type"] == "provider"]
 provider_text = json.dumps(providers)
