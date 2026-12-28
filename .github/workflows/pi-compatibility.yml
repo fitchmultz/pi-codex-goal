@@ -52,19 +52,95 @@ jobs:
       fork-ref: ${{ needs.resolve.outputs.fork-ref }}
       fork-artifact: ${{ inputs.fork-artifact }}
 
+  python-workflows:
+    name: Python and workflow checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.24.0"
+          check-latest: true
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: Install verified Python and workflow check tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64|amd64)
+              shellcheck_arch=x86_64
+              shellcheck_sha=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+              actionlint_arch=amd64
+              actionlint_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+              ruff_arch=x86_64
+              ruff_sha=eb8f0373b712c82e328f85665d1db98ca3442c7e3a7bf6ba64bc9cbaaf94d5d5
+              ty_arch=x86_64
+              ty_sha=de0fbbcdecc1de7c6afc6f27719e342786113836ee1dc493c998b5a311e95e2e
+              ;;
+            aarch64|arm64)
+              shellcheck_arch=aarch64
+              shellcheck_sha=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491
+              actionlint_arch=arm64
+              actionlint_sha=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+              ruff_arch=aarch64
+              ruff_sha=331d7d3e4a1c2f2faf54336f796c5b77f31befd57fab370b9eeec02b29c46e19
+              ty_arch=aarch64
+              ty_sha=c36bc9968dcc9dd8788bd220eef0b3d988e9e160cb4326ef43fb2796466eddd2
+              ;;
+            *)
+              printf 'Unsupported Linux architecture: %s\n' "$(uname -m)" >&2
+              exit 1
+              ;;
+          esac
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/quality-tools.XXXXXXXX")"
+          fetch() {
+            curl -fsSL --retry 3 -o "$tool_dir/$1" "$2"
+            printf '%s  %s\n' "$3" "$tool_dir/$1" | sha256sum -c -
+            tar -xf "$tool_dir/$1" -C "$tool_dir" "$4"
+          }
+          fetch shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.${shellcheck_arch}.tar.xz" \
+            "$shellcheck_sha" shellcheck-v0.12.0/shellcheck
+          fetch actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_${actionlint_arch}.tar.gz" \
+            "$actionlint_sha" actionlint
+          fetch ruff.tar.gz \
+            "https://github.com/astral-sh/ruff/releases/download/0.17.8/ruff-${ruff_arch}-unknown-linux-gnu.tar.gz" \
+            "$ruff_sha" "ruff-${ruff_arch}-unknown-linux-gnu/ruff"
+          fetch ty.tar.gz \
+            "https://github.com/astral-sh/ty/releases/download/1.5.0/ty-${ty_arch}-unknown-linux-gnu.tar.gz" \
+            "$ty_sha" "ty-${ty_arch}-unknown-linux-gnu/ty"
+          {
+            printf '%s\n' "$tool_dir/shellcheck-v0.12.0"
+            printf '%s\n' "$tool_dir"
+            printf '%s\n' "$tool_dir/ruff-${ruff_arch}-unknown-linux-gnu"
+            printf '%s\n' "$tool_dir/ty-${ty_arch}-unknown-linux-gnu"
+          } >> "$GITHUB_PATH"
+      - name: Run Python and GitHub Actions workflow checks
+        run: |
+          npm run check:python
+          npm run check:workflows
+
   compatibility:
-    needs: [resolve, fleet]
+    needs: [resolve, fleet, python-workflows]
     if: ${{ !cancelled() }}
     name: compatibility / compatibility
     runs-on: ubuntu-latest
     env:
       npm_config_cache: ${{ github.workspace }}/.npm-cache
     steps:
-      - name: Require resolved latest hosts and fleet qualification
+      - name: Require resolved latest hosts, fleet qualification, and Python/workflow checks
         env:
           RESOLVE: ${{ needs.resolve.result }}
           FLEET: ${{ needs.fleet.result }}
-        run: test "$RESOLVE" = success && test "$FLEET" = success
+          PYTHON_WORKFLOWS: ${{ needs.python-workflows.result }}
+        run: test "$RESOLVE" = success && test "$FLEET" = success && test "$PYTHON_WORKFLOWS" = success
       - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

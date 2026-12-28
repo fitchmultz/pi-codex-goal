@@ -3,24 +3,36 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { isRecord } from "../src/validation.ts";
-import { RUNTIME_CHECKS, STATIC_CHECKS } from "./check.ts";
+import { PYTHON_CHECKS, RUNTIME_CHECKS, STATIC_CHECKS, WORKFLOW_CHECKS } from "./check.ts";
 
 const SOURCE = /\.[cm]?[jt]sx?$/;
-const FORMAT = /\.(?:[cm]?[jt]sx?|jsonc?|mdx?|ya?ml|css|scss|less|html|vue|svelte|graphql|gql)$/;
+const PYTHON_SOURCE = /\.pyi?$/;
+const WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
+const FORMAT =
+  /\.(?:[cm]?[jt]sx?|jsonc?|mdx?|ya?ml|toml|css|scss|less|html|vue|svelte|graphql|gql)$/;
 const ROOT = resolve(import.meta.dirname, "..");
 const OXLINT = join(ROOT, "node_modules/oxlint/bin/oxlint");
 const COMMANDS = {
   check: "node scripts/check.ts",
   "check:static": "node scripts/check.ts static",
   "check:runtime": "node scripts/check.ts runtime",
+  "check:python": "node scripts/check.ts python",
+  "check:workflows": "node scripts/check.ts workflows",
   lint: "oxlint --deny-warnings .",
   "lint:agent": "oxlint --deny-warnings --format=agent .",
   "lint:fix": "oxlint --fix .",
+  "lint:python": "ruff check .",
+  "lint:workflows": "node scripts/lint-workflows.ts",
   format: "oxfmt --write .",
   "format:check": "oxfmt --check .",
+  "format:python": "ruff format .",
+  "format:python:check": "ruff format --check .",
   typecheck: "tsc",
+  "typecheck:python": "node scripts/python-policy.ts typecheck",
   "policy:check": "node scripts/quality-policy.ts",
+  "policy:python": "node scripts/python-policy.ts",
   test: "node --test test/*.test.ts",
+  "test:python": "python3 -m unittest discover -s test -p 'test_*.py'",
   "test:quality": "node --test test/quality/*.test.ts",
   "pack:check": "npm pack --dry-run",
   "check:compat": "npm run check",
@@ -81,18 +93,53 @@ function checkConfiguration(root: string, inventory: string[]): void {
     "pack:check",
   ]);
   assert.deepEqual(RUNTIME_CHECKS, ["typecheck", "test"]);
+  assert.deepEqual(PYTHON_CHECKS, [
+    "policy:python",
+    "lint:python",
+    "format:python:check",
+    "typecheck:python",
+    "test:python",
+  ]);
+  assert.deepEqual(WORKFLOW_CHECKS, ["lint:workflows"]);
   for (const file of inventory) {
     if (
-      /^(?:\.ox(?:lint|fmt)rc\.|ox(?:lint|fmt)\.config\.|tsconfig.*\.|\.eslint|eslint\.config|\.prettier|prettier\.config)/.test(
+      /^(?:\.ox(?:lint|fmt)rc\.|ox(?:lint|fmt)\.config\.|tsconfig.*\.|\.eslint|eslint\.config|\.prettier|prettier\.config|\.?ruff\.toml|ty\.toml|\.python-version|pyproject\.toml|pyrightconfig\.json|mypy\.ini|\.flake8)/.test(
         basename(file),
       )
     ) {
       assert.ok(
-        [".oxlintrc.json", ".oxfmtrc.json", "tsconfig.json"].includes(file),
+        [
+          ".oxlintrc.json",
+          ".oxfmtrc.json",
+          "tsconfig.json",
+          "ruff.toml",
+          "ty.toml",
+          ".python-version",
+        ].includes(file),
         `Unmapped quality configuration: ${file}`,
       );
     }
   }
+}
+
+function checkPythonAndWorkflows(
+  root: string,
+  inventory: string[],
+): { pythonSources: string[]; workflows: string[] } {
+  for (const config of [".python-version", "ruff.toml", "ty.toml"]) {
+    assert.ok(existsSync(join(root, config)), `Missing Python quality configuration: ${config}`);
+  }
+  const pythonVersion = readFileSync(join(root, ".python-version"), "utf8").trim();
+  assert.match(
+    pythonVersion,
+    /^\d+\.\d+\.\d+$/,
+    "Pin exact quality interpreter in .python-version",
+  );
+  const pythonSources = inventory.filter((file) => PYTHON_SOURCE.test(file));
+  assert.ok(pythonSources.length > 0, "Empty Python source inventory");
+  const workflows = inventory.filter((file) => WORKFLOW.test(file));
+  assert.ok(workflows.length > 0, "Empty GitHub Actions workflow inventory");
+  return { pythonSources, workflows };
 }
 
 function checkCompiler(root: string, sources: string[]): void {
@@ -185,8 +232,9 @@ function checkPolicy(root: string): void {
   checkConfiguration(root, inventory);
   const sources = checkCoverage(root, inventory);
   checkCompiler(root, sources);
+  const { pythonSources, workflows } = checkPythonAndWorkflows(root, inventory);
   console.log(
-    `Policy and coverage: ${sources.length} maintained JS/TS files, one checked compiler project.`,
+    `Policy and coverage: ${sources.length} maintained JS/TS files, ${pythonSources.length} maintained Python files, ${workflows.length} GitHub Actions workflows, one checked compiler project.`,
   );
 }
 

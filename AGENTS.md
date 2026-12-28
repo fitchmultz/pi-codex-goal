@@ -26,11 +26,11 @@ Never leave project-local installs (`pi install -l ...`) in this repository's `.
 - `src/goal-delivery.ts` owns all automated follow-ups via public `sendMessage` (`customType: "pi-codex-goal"`, `display: false`, `triggerTurn: true`, `deliverAs: "followUp"`) with `{ goalId, generation, deliveryId, kind, lifecycle }` metadata; never parse user text or reintroduce marker envelopes to infer ownership.
 - Per-loop `agent_end` drives guarded goal continuation (never replace it with notification-only `agent_settled`). Account assistant `input + output` tokens once from persisted `turn_end` messages rather than unappended `message_end` drafts.
 - `test/package-manifest.test.ts` pins the prompt frontmatter, creation instructions and completion audit. Treat prompt edits as behavior changes.
-- Follow the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md), [Strict Oxlint and Oxfmt Engineering Standard](https://fitchhub.com/standards/oxlint-oxfmt.md) and [local adoption record](docs/quality-verification.md). Keep rules in `.oxlintrc.json`, not a second verifier. No inline lint directives or bulk suppressions.
+- Follow the [Agentic Engineering Baseline](https://fitchhub.com/standards/agent-baseline.md), [Strict Oxlint and Oxfmt Engineering Standard](https://fitchhub.com/standards/oxlint-oxfmt.md), [Python Engineering Standard](https://fitchhub.com/standards/python.md), and [local adoption record](docs/quality-verification.md). Keep rules in `.oxlintrc.json`, `ruff.toml`, and `ty.toml`, not a second verifier. No inline lint directives or bulk suppressions.
 - Reserve `nodeTest` for module-level registration in collected suites. Await or return nested `t.test` calls.
 
 ## Verification
 
 - Docs: `npm run format:check` includes Markdown. For prompt contracts, run `node --test test/package-manifest.test.ts`.
-- All changes: run `npm run check` before finishing (`format:check`, `lint`, `typecheck`, `policy:check`, `test`, `test:quality`, `pack:check`).
+- All changes: run `npm run check` before finishing (`format:check`, `lint`, `typecheck`, `policy:check`, `test`, `test:quality`, `pack:check`, `policy:python`, `lint:python`, `format:python:check`, `typecheck:python`, `test:python`, and `lint:workflows`).
 - Live behavior and releases: follow the [interactive Pi checks](docs/development.md#interactive-goal-smoke-and-release-gate) in an isolated session. Docs alone need no live model calls.
