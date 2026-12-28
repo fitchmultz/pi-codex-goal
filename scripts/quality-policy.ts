@@ -28,7 +28,7 @@ const COMMANDS = {
   "format:python": "ruff format .",
   "format:python:check": "ruff format --check .",
   typecheck: "tsc",
-  "typecheck:python": "ty check --error-on-warning --output-format concise",
+  "typecheck:python": "node scripts/python-policy.ts typecheck",
   "policy:check": "node scripts/quality-policy.ts",
   "policy:python": "node scripts/python-policy.ts",
   test: "node --test test/*.test.ts",

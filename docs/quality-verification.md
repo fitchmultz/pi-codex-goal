@@ -18,7 +18,7 @@ Run these commands from the repository root to regenerate full coverage and acce
 - `npm ci --ignore-scripts` — frozen install matching `package-lock.json` and `packageManager`.
 - `npm run check:static` — runs `format:check`, type-aware `lint`, `policy:check` (comparing Git inventory against `oxlint --debug=files .` and `tsc --listFilesOnly`, verifying effective options and gate wiring), `test:quality` (`test/quality/*.test.ts`), and `pack:check`.
 - `npm run check:runtime` — runs `typecheck` (`tsc`) and `test` (`test/*.test.ts`).
-- `npm run check:python` — runs `policy:python` (comparing Git `.py`/`.pyi` inventory against `ruff check --show-files .`, `ty check -vv`, and `unittest` discovery), `lint:python` (`ruff check .`), `format:python:check` (`ruff format --check .`), `typecheck:python` (`ty check --error-on-warning --output-format concise`), and `test:python` (`python3 -m unittest discover -s test -p 'test_*.py'`).
+- `npm run check:python` — runs `policy:python` (comparing Git `.py`/`.pyi` inventory against `ruff check --show-files .` and `unittest` discovery), `lint:python` (`ruff check .`), `format:python:check` (`ruff format --check .`), `typecheck:python` (a single `ty check -vv --error-on-warning --output-format concise` invocation that checks Git `.py`/`.pyi` coverage and prints concise diagnostics without debug logs on failure), and `test:python` (`python3 -m unittest discover -s test -p 'test_*.py'`).
 - `npm run check:workflows` — runs `lint:workflows` (`node scripts/lint-workflows.ts`).
 - `npm run check` — runs all static, runtime, Python, and workflow gates together.
 

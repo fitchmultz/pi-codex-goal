@@ -83,14 +83,7 @@ def parse_json_object(raw_line: bytes | str, source: Path) -> dict[str, Any]:
         raise ValueError(
             f"Expected JSON object in {source}, got {type(parsed).__name__}"
         )
-    validated: dict[str, Any] = {}
-    for key, value in parsed.items():
-        if not isinstance(key, str):
-            raise ValueError(
-                f"Expected string keys in {source}, got {type(key).__name__}"
-            )
-        validated[key] = value
-    return validated
+    return parsed
 
 
 def require_str(event: dict[str, Any], key: str) -> str:
@@ -110,14 +103,7 @@ def require_object_list(event: dict[str, Any], key: str) -> list[dict[str, Any]]
             raise ValueError(
                 f"Expected object at {key!r}[{index}], got {type(item).__name__}"
             )
-        entry: dict[str, Any] = {}
-        for item_key, item_value in item.items():
-            if not isinstance(item_key, str):
-                raise ValueError(
-                    f"Expected string keys at {key!r}[{index}], got {type(item_key).__name__}"
-                )
-            entry[item_key] = item_value
-        validated.append(entry)
+        validated.append(item)
     return validated
 
 

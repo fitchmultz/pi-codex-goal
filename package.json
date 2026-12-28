@@ -33,7 +33,7 @@
     "test": "node --test test/*.test.ts",
     "test:python": "python3 -m unittest discover -s test -p 'test_*.py'",
     "typecheck": "tsc",
-    "typecheck:python": "ty check --error-on-warning --output-format concise",
+    "typecheck:python": "node scripts/python-policy.ts typecheck",
     "test:quality": "node --test test/quality/*.test.ts",
     "lint": "oxlint --deny-warnings .",
     "lint:agent": "oxlint --deny-warnings --format=agent .",

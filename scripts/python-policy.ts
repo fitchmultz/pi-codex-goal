@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PYTHON_SOURCE = /\.pyi?$/;
+const TY_VERBOSE_LOG_LINE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ (?:TRACE|DEBUG|INFO) /;
 const UNITTEST_DISCOVERY = `
 import json, pathlib, unittest
 suite = unittest.TestLoader().discover("test", pattern="test_*.py")
@@ -38,7 +39,7 @@ function runCapture(
   return { stdout: result.stdout, stderr: result.stderr };
 }
 
-function checkPythonCoverage(root: string): void {
+function listPythonSources(root: string): string[] {
   const inventory = [
     ...new Set(
       runCapture(root, "git", [
@@ -53,6 +54,19 @@ function checkPythonCoverage(root: string): void {
 
   const pythonSources = inventory.filter((file) => PYTHON_SOURCE.test(file));
   assert.ok(pythonSources.length > 0, "Empty Python source inventory");
+  return pythonSources;
+}
+
+function filterTyStderr(stderr: string): string {
+  return stderr
+    .split(/\r?\n/)
+    .filter((line) => !TY_VERBOSE_LOG_LINE.test(line))
+    .join("\n")
+    .trim();
+}
+
+function checkPythonPolicy(root: string): void {
+  const pythonSources = listPythonSources(root);
 
   const ruffCovered = new Set(
     runCapture(root, "ruff", ["check", "--show-files", "."])
@@ -63,24 +77,6 @@ function checkPythonCoverage(root: string): void {
   );
   for (const file of pythonSources) {
     assert.ok(ruffCovered.has(realpathSync(join(root, file))), `Unowned Ruff source: ${file}`);
-  }
-
-  const tyOutput = runCapture(root, "ty", [
-    "check",
-    "-vv",
-    "--error-on-warning",
-    "--output-format",
-    "concise",
-  ]);
-  const tyCovered = new Set<string>();
-  for (const line of `${tyOutput.stdout}\n${tyOutput.stderr}`.split(/\r?\n/)) {
-    const match = /Checking file '([^']+)'/.exec(line);
-    if (match?.[1] !== undefined && existsSync(match[1])) {
-      tyCovered.add(realpathSync(match[1]));
-    }
-  }
-  for (const file of pythonSources) {
-    assert.ok(tyCovered.has(realpathSync(join(root, file))), `Unowned ty source: ${file}`);
   }
 
   const pythonTests = pythonSources.filter((file) => /^test\/(?:.+\/)?test_[^/]+\.py$/.test(file));
@@ -101,10 +97,74 @@ function checkPythonCoverage(root: string): void {
   }
 
   console.log(
-    `Python tool coverage: ${String(pythonSources.length)} files verified in Ruff and ty, ${String(pythonTests.length)} unittest suites discovered.`,
+    `Python policy coverage: ${String(pythonSources.length)} files verified in Ruff, ${String(pythonTests.length)} unittest suites discovered.`,
   );
 }
 
+function reportTyFailure(
+  stdout: string,
+  stderr: string,
+  status: number | null,
+  signal: NodeJS.Signals | null,
+): void {
+  const filteredStderr = filterTyStderr(stderr);
+  if (stdout.length > 0) {
+    process.stdout.write(stdout);
+  }
+  if (filteredStderr.length > 0) {
+    process.stderr.write(`${filteredStderr}\n`);
+  }
+  if (stdout.length === 0 && filteredStderr.length === 0) {
+    process.stderr.write(`ty check failed with status ${String(status ?? signal ?? "unknown")}\n`);
+  }
+}
+
+function collectTyCoveredFiles(stdout: string, stderr: string): Set<string> {
+  const covered = new Set<string>();
+  for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
+    const match = /Checking file '([^']+)'/.exec(line);
+    if (match?.[1] !== undefined && existsSync(match[1])) {
+      covered.add(realpathSync(match[1]));
+    }
+  }
+  return covered;
+}
+
+function checkPythonTypes(root: string): void {
+  const pythonSources = listPythonSources(root);
+  const result = spawnSync(
+    "ty",
+    ["check", "-vv", "--error-on-warning", "--output-format", "concise"],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (result.error) {
+    throw result.error;
+  }
+
+  if (result.status !== 0) {
+    reportTyFailure(result.stdout, result.stderr, result.status, result.signal);
+    process.exitCode = result.status ?? 1;
+    return;
+  }
+
+  const tyCovered = collectTyCoveredFiles(result.stdout, result.stderr);
+  for (const file of pythonSources) {
+    assert.ok(tyCovered.has(realpathSync(join(root, file))), `Unowned ty source: ${file}`);
+  }
+
+  if (result.stdout.length > 0) {
+    process.stdout.write(result.stdout);
+  }
+  console.log(`Python typecheck coverage: ${String(pythonSources.length)} files verified in ty.`);
+}
+
 if (import.meta.main) {
-  checkPythonCoverage(ROOT);
+  const mode = process.argv[2];
+  if (mode === undefined) {
+    checkPythonPolicy(ROOT);
+  } else if (mode === "typecheck") {
+    checkPythonTypes(ROOT);
+  } else {
+    throw new Error(`Unknown python-policy mode: ${mode}`);
+  }
 }

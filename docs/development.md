@@ -15,7 +15,7 @@ npm run check
 
 - `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `test:quality` (`test/quality/*.test.ts`), and `pack:check` once in the shared fleet `static` job.
 - `npm run check:runtime` runs `typecheck` and `test` (`test/*.test.ts`) for each Pi host.
-- `npm run check:python` and `npm run check:workflows` run `policy:python`, `ruff check .`, `ruff format --check .`, `ty check --error-on-warning --output-format concise`, `python3 -m unittest discover -s test -p 'test_*.py'`, and `lint:workflows` (`actionlint` with `shellcheck`) in `pi-compatibility.yml`'s `python-workflows` job using checksum-verified tool binaries.
+- `npm run check:python` and `npm run check:workflows` run `policy:python` (Ruff and `unittest` discovery coverage), `ruff check .`, `ruff format --check .`, `typecheck:python` (single `ty check` with file coverage and concise diagnostics), `python3 -m unittest discover -s test -p 'test_*.py'`, and `lint:workflows` (`actionlint` with `shellcheck`) in `pi-compatibility.yml`'s `python-workflows` job using checksum-verified tool binaries.
 
 The [policy CLI](../scripts/quality-policy.ts) compares Git source paths with the native lint and compiler file lists, checks effective options, verifies Python and workflow configuration coverage, and validates gate wiring. The [Oxlint plugin](../scripts/oxlint-suppressions-plugin.mjs) rejects inline disables, compiler escapes missed by native lint, and production imports from `test/`. See the [adoption record](quality-verification.md) for profiles and verification evidence.
 
