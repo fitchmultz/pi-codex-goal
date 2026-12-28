@@ -6,7 +6,7 @@ Give [Pi](https://pi.dev) a goal and it keeps working across turns. You can paus
 
 ## Set your first goal
 
-Use Pi 1.9 or later (official Pi or [Fitch Pi](https://github.com/fitchmultz/pi)) and Node.js 24.22.3+ on the 24.x line or 26.13.1+.
+Use Pi 1.9 or later (official Pi or [Fitch Pi](https://github.com/fitchmultz/pi)) and Node.js 26.13.1+, which is supported and CI-qualified. Node.js 24.22.3+ on the 24.x line is best-effort only, with no support guarantee, and is not CI-qualified.
 
 ```sh
 pi install npm:pi-codex-goal

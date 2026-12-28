@@ -4,7 +4,7 @@
 
 ## Local setup and policy gates
 
-Requires Node.js `>=24.22.3 <25 || >=26.13.1`, the `npm` version in `packageManager`, and for the full `npm run check` gate: `python3` (3.15 per `.python-version`), `ruff`, `ty`, `shellcheck`, and `actionlint`:
+Requires Node.js 26.13.1+ (`>=26.13.1`), which is supported and CI-qualified, the `npm` version in `packageManager`, and for the full `npm run check` gate: `python3` (3.15 per `.python-version`), `ruff`, `ty`, `shellcheck`, and `actionlint`. Node.js 24.22.3+ on the 24.x line (`>=24.22.3 <25`) is best-effort only, with no support guarantee, and is not CI-qualified.
 
 ```sh
 npm ci --ignore-scripts

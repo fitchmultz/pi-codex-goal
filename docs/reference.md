@@ -4,7 +4,7 @@
 
 ## Installation options
 
-Requires Pi 1.9.0 or later (official Pi and `fitchmultz/pi`) and Node.js `>=24.22.3 <25 || >=26.13.1`.
+Requires Pi 1.9.0 or later (official Pi and `fitchmultz/pi`) and Node.js 26.13.1+ (`>=26.13.1`), which is supported and CI-qualified. Node.js 24.22.3+ on the 24.x line (`>=24.22.3 <25`) is best-effort only, with no support guarantee, and is not CI-qualified.
 
 Apple Silicon macOS, Linux, and Android/Termux are actively tested. Windows (`win32`) is supported on a best-effort basis and is not tested in CI. Please file an issue or open a PR if you hit a Windows bug.
 
