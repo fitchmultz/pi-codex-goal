@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## 0.7.29 - 2026-12-28
+
+<!-- npm-release:unreleased:start -->
+<!-- npm-release:unreleased:end -->
+
+- Remove the Z.ai live-model gate from goal release qualification (#178) ([450e566](https://github.com/fitchmultz/pi-codex-goal/commit/450e5669709d8f43d979783ac5b0b9752d9abc3e))
+
+### What's Changed
+
+- Remove the Z.ai live-model gate from goal release qualification by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/178
+- ci: batch npm version checks weekly (PIF-450) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/179
+- fix(goal): guarantee footer teardown in finally on persistence failure and align baseline (PIF-453) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/180
+- fix: sanitize terminal controls in UI/dialogs, harden timers/recovery/PTY cleanup, add ESNext.Disposable (PIF-455) by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/181
+- perf: stream PTY probe trace and remove fixed waits by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/182
+- chore: migrate to FitchHub standards v1.5 / v6.2 by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/183
+- chore(ci): move Node 24 workflows to Node 26 and document best-effort Node 24 by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/185
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.28...v0.7.29
+
 ## 0.7.28 - 2026-12-25
 
 <!-- npm-release:unreleased:start -->
