@@ -6,7 +6,7 @@ Give [Pi](https://pi.dev) a goal and it keeps working across turns. You can paus
 
 ## Set your first goal
 
-Use Pi 1.9 or later (official Pi or [Fitch Pi](https://github.com/fitchmultz/pi)) and Node.js 26.13.1+, which is supported and CI-qualified. Node.js 24.22.3+ on the 24.x line is best-effort only, with no support guarantee, and is not CI-qualified.
+Use Pi 1.9 or later (official Pi or [Fitch Pi](https://github.com/fitchmultz/pi)). Node.js 26.13.1+ (`>=26.13.1`) is tested and supported. The package's `engines.node` range (`>=24 <25 || >=26.13.1`) does not block installing on Node.js 24.x, which has no support guarantee and no Node 24 CI testing.
 
 ```sh
 pi install npm:pi-codex-goal
