@@ -43,11 +43,6 @@ function scalarString(node: unknown): string | undefined {
   return isScalar(node) && typeof node.value === "string" ? node.value : undefined;
 }
 
-export function stripYamlScalar(rawValue: string): string {
-  const doc = parseDocument(rawValue, { schema: "failsafe" });
-  return doc.errors.length === 0 ? (scalarString(doc.contents) ?? "") : "";
-}
-
 function mappingEntries(node: unknown): Pair<Node, Node>[] {
   return isMap(node) ? node.items.filter(isPair<Node, Node>) : [];
 }

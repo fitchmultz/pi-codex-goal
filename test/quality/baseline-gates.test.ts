@@ -6,7 +6,6 @@ import { join, resolve } from "node:path";
 import { test as nodeTest, type TestContext } from "node:test";
 import {
   findTopLevelConcurrencyQueueMaxLine,
-  stripYamlScalar,
   verifyWorkflowPins,
 } from "../../scripts/lint-workflows.ts";
 
@@ -302,9 +301,17 @@ nodeTest(
     ].join("\n");
     assert.deepEqual(verifyWorkflowPins(workflowPath, allowedScalars), []);
 
-    // Leading comments yield empty scalars, and double-quoted strings unescape \".
-    assert.equal(stripYamlScalar("# comment"), "");
-    assert.equal(stripYamlScalar('  "hello \\"world\\"" # trailing'), 'hello "world"');
+    const quotedCommentPins = [
+      "jobs:",
+      "  test:",
+      "    steps:",
+      `      - uses: "actions/checkout@${sha}" # v7.0.1`,
+      `      - uses: 'actions/setup-node@${sha}' # v7.2.0`,
+      '      - uses: "actions/checkout@v4" # unpinned tag',
+    ].join("\n");
+    const quotedErrors = verifyWorkflowPins(workflowPath, quotedCommentPins);
+    assert.equal(quotedErrors.length, 1, quotedErrors.join("\n"));
+    assert.match(quotedErrors[0] ?? "", /:6: external uses "actions\/checkout@v4"/);
     const commentContainerErrors = verifyWorkflowPins(
       workflowPath,
       "jobs:\n  test:\n    container: # comment\n      image: alpine:3\n",
