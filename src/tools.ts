@@ -103,7 +103,7 @@ function toolTokenBudget(value: unknown, policy: TokenBudgetPolicy): number | nu
 }
 
 export function registerGoalTools(pi: ExtensionAPI, host: ToolHost): void {
-  const policy = parseTokenBudgetPolicy(process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY);
+  const policy = parseTokenBudgetPolicy(process.env["PI_CODEX_GOAL_TOKEN_BUDGET_POLICY"]);
   pi.registerTool({
     name: "get_goal",
     label: "Get Goal",

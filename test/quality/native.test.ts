@@ -48,21 +48,18 @@ function lintJson(
   );
   assert.ok(result.status === 0 || result.status === 1, result.stdout + result.stderr);
   const report: unknown = JSON.parse(result.stdout);
-  assert.ok(isRecord(report) && Array.isArray(report.diagnostics));
-  return report.diagnostics.map((diagnostic) => {
-    assert.ok(
-      isRecord(diagnostic) &&
-        typeof diagnostic.filename === "string" &&
-        typeof diagnostic.message === "string",
-    );
-    const code = typeof diagnostic.code === "string" ? diagnostic.code : "";
-    const label: unknown = Array.isArray(diagnostic.labels) ? diagnostic.labels[0] : undefined;
-    const span: unknown = isRecord(label) ? label.span : undefined;
-    const line = isRecord(span) && typeof span.line === "number" ? span.line : undefined;
+  assert.ok(isRecord(report) && Array.isArray(report["diagnostics"]));
+  return report["diagnostics"].map((diagnostic: unknown) => {
+    assert.ok(isRecord(diagnostic));
+    const { filename, message, code, labels } = diagnostic;
+    assert.ok(typeof filename === "string" && typeof message === "string");
+    const label: unknown = Array.isArray(labels) ? labels[0] : undefined;
+    const span: unknown = isRecord(label) ? label["span"] : undefined;
+    const line = isRecord(span) && typeof span["line"] === "number" ? span["line"] : undefined;
     return {
-      filename: diagnostic.filename.replaceAll("\\", "/"),
-      code,
-      message: diagnostic.message,
+      filename: filename.replaceAll("\\", "/"),
+      code: typeof code === "string" ? code : "",
+      message,
       line,
     };
   });
@@ -93,6 +90,10 @@ nodeTest(
         'import { test as nodeTest } from "node:test";\nnodeTest("top", async () => { await Promise.resolve(); });\n',
       "test/context.test.ts":
         'import { test as nodeTest } from "node:test";\nnodeTest("parent", (t) => { t.test("child", async () => { await Promise.resolve(); }); });\n',
+      "test/quality/valid.test.ts":
+        'import { test as nodeTest } from "node:test";\nnodeTest("top", async () => { await Promise.resolve(); });\n',
+      "test/quality/context.test.ts":
+        'import { test as nodeTest } from "node:test";\nnodeTest("parent", (t) => { t.test("child", async () => { await Promise.resolve(); }); });\n',
       "test/local.test.ts":
         "function nodeTest(): Promise<void> { return Promise.resolve(); }\nnodeTest();\n",
       "test/wrong-origin.test.ts": 'import { nodeTest } from "./other.ts";\nnodeTest();\n',
@@ -112,7 +113,7 @@ nodeTest(
     });
     assert.equal(compiler.status, 0, compiler.stdout + compiler.stderr);
     const diagnostics = lintJson(directory);
-    assert.equal(diagnostics.length, 6);
+    assert.equal(diagnostics.length, 7);
     for (const diagnostic of diagnostics) {
       assert.equal(diagnostic.code, "typescript(no-floating-promises)");
       assert.equal(diagnostic.line, 2, diagnostic.filename);
@@ -121,6 +122,7 @@ nodeTest(
       "test/body.test.ts",
       "test/context.test.ts",
       "test/local.test.ts",
+      "test/quality/context.test.ts",
       "test/support/outside.ts",
       "test/unrelated.test.ts",
       "test/wrong-origin.test.ts",
@@ -138,6 +140,7 @@ nodeTest(
       "// oxlint-disable no-debugger\nexport const value = 1;\n",
       "// oxlint-enable no-debugger\nexport const value = 1;\n",
       "/* oxlint-disable-line no-debugger */ export const value = 1;\n",
+      "/* oxlint-disable-line no-debugger\n */\nexport const value = 1;\n",
     ];
     const sources: Record<string, string> = {
       "src/valid.ts":
@@ -177,10 +180,6 @@ nodeTest(
         "// oxlint-disable-next-line repo-policy\nexport const value = 1;\n",
         /Blanket or self-targeted lint directive/,
       ],
-      [
-        "/* oxlint-disable-line no-debugger\n */\nexport const value = 1;\n",
-        /oxlint-disable-line comment should not span multiple lines/,
-      ],
     ];
     for (const [source, pattern] of thrownCases) {
       const thrownPath = join(directory, "src/thrown.ts");
@@ -207,40 +206,48 @@ nodeTest(
   (t) => {
     const directory = project(t);
     const rejected = [
-      "// @ts-ignore\nexport const value = 1;\n",
-      "// @ts-ignore_suffix\nexport const value = 1;\n",
-      "// @ts-ignore-foo\nexport const value = 1;\n",
-      "// @ts-ignorefoo\nexport const value = 1;\n",
-      "// @TS-NOCHECK\nexport const value = 1;\n",
-      "// @ts-nocheck\nexport const value = 1;\n",
-      "// @ts-nocheck_suffix\nexport const value = 1;\n",
-      "/// @ts-nocheck\nexport const value = 1;\n",
-      "// @ts-expect-error unsupported implementation escape\nexport const value = 1;\n",
-      "// @ts-expect-error_suffix\nexport const value = 1;\n",
-      "/* @ts-ignore */\nexport const value = 1;\n",
-      "/*\n * @ts-ignore\n */\nexport const value = 1;\n",
+      "// @ts-ignore",
+      "// @ts-ignore_suffix",
+      "// @ts-ignore-foo",
+      "// @ts-ignorefoo",
+      "// @TS-NOCHECK",
+      "// @ts-nocheck",
+      "// @ts-nocheck_suffix",
+      "/// @ts-nocheck",
+      "// @ts-expect-error unsupported implementation escape",
+      "// @ts-expect-error_suffix",
+      "/* @ts-ignore */",
+      "/*\n * @ts-ignore\n */",
     ];
     const sources: Record<string, string> = {
       "scripts/allowed-check.mjs": "// @ts-check\nexport const value = 1;\n",
       "scripts/unchecked.ts": "// @TS-NOCHECK\nexport const value: string = 1;\n",
       "scripts/allowed-prose.mjs":
         "// Mentions @ts-ignore in prose without creating a directive\nexport const value = 1;\n",
+      "test/example.test-d.ts":
+        '// @ts-expect-error: A string cannot be assigned to a number.\nexport const value: number = "wrong type";\n',
     };
-    for (const [index, source] of rejected.entries()) {
-      sources[`scripts/escape-${index}.mjs`] = source;
+    const rejectedFiles = ["scripts/unchecked.ts"];
+    for (const extension of ["mjs", "js", "cjs"]) {
+      const declaration = extension === "cjs" ? "module.exports = 1;" : "export const value = 1;";
+      for (const [index, comment] of rejected.entries()) {
+        const file = `scripts/escape-${index}.${extension}`;
+        sources[file] = `${comment}\n${declaration}\n`;
+        rejectedFiles.push(file);
+      }
     }
     writeFixtures(directory, sources);
+    assertSelection(directory, ["scripts/oxlint-suppressions-plugin.mjs", ...Object.keys(sources)]);
 
-    const diagnostics = lintJson(directory, "scripts").filter(
-      (d) => d.code === "repo-policy(no-disables)",
+    const diagnostics = lintJson(directory);
+    assert.equal(
+      diagnostics.some((d) => d.filename === "test/example.test-d.ts"),
+      false,
     );
-    assert.equal(diagnostics.length, rejected.length + 1);
-    for (const diagnostic of diagnostics) {
+    const suppressionDiagnostics = diagnostics.filter((d) => d.code === "repo-policy(no-disables)");
+    for (const diagnostic of suppressionDiagnostics) {
       assert.match(diagnostic.message, /TypeScript suppression comments/);
     }
-    assert.deepEqual(
-      diagnostics.map((d) => d.filename).sort(),
-      [...rejected.map((_, index) => `scripts/escape-${index}.mjs`), "scripts/unchecked.ts"].sort(),
-    );
+    assert.deepEqual(suppressionDiagnostics.map((d) => d.filename).sort(), rejectedFiles.sort());
   },
 );

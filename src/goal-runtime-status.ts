@@ -27,7 +27,7 @@ function formatFooterStatusForRuntime(deps: GoalRuntimeStatusDeps): string | und
   );
 }
 
-interface GoalRuntimeStatus {
+export interface GoalRuntimeStatus {
   refreshUi: (ctx: StatusContext) => void;
   stopStatusRefresh: () => void;
 }
@@ -44,34 +44,38 @@ export function createGoalRuntimeStatus(deps: GoalRuntimeStatusDeps): GoalRuntim
   let statusRefreshTimer: ReturnType<typeof setInterval> | null = null;
 
   const stopStatusRefresh = (): void => {
-    if (statusRefreshTimer) {
+    statusContext = null;
+    if (statusRefreshTimer !== null) {
       clearInterval(statusRefreshTimer);
       statusRefreshTimer = null;
     }
   };
 
-  const syncStatusRefresh = (): void => {
-    if (deps.getGoalStatus() === "active" && statusContext && !statusRefreshTimer) {
-      // 1 Hz footer refresh is the intentional steady-state cost of live
-      // elapsed-time display for active goals; stopped when the goal leaves active.
-      statusRefreshTimer = setInterval(() => {
+  const syncStatusRefresh = (ctx: StatusContext): void => {
+    if (deps.getGoalStatus() !== "active") {
+      stopStatusRefresh();
+      return;
+    }
+    statusContext = ctx;
+    if (statusRefreshTimer !== null) {
+      return;
+    }
+    // Refresh live elapsed time for active goals without redrawing the objective widget.
+    statusRefreshTimer = setInterval(() => {
+      try {
         if (!statusContext || deps.getGoalStatus() !== "active") {
           stopStatusRefresh();
           return;
         }
         statusContext.ui.setStatus("codex-goal", formatFooterStatusForRuntime(deps));
-      }, 1_000);
-      statusRefreshTimer.unref();
-      return;
-    }
-
-    if (deps.getGoalStatus() !== "active") {
-      stopStatusRefresh();
-    }
+      } catch {
+        stopStatusRefresh();
+      }
+    }, 1_000);
+    statusRefreshTimer.unref();
   };
 
   const refreshUi = (ctx: StatusContext): void => {
-    statusContext = ctx;
     ctx.ui.setStatus("codex-goal", formatFooterStatusForRuntime(deps));
     if (ctx.mode === "tui") {
       const goal = deps.getGoalForDisplay();
@@ -90,7 +94,7 @@ export function createGoalRuntimeStatus(deps: GoalRuntimeStatusDeps): GoalRuntim
         { placement: "belowEditor" },
       );
     }
-    syncStatusRefresh();
+    syncStatusRefresh(ctx);
   };
 
   return {

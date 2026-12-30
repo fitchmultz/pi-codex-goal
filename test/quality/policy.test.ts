@@ -65,15 +65,15 @@ nodeTest(
     const compilerPath = join(directory, "tsconfig.json");
     const compiler: unknown = JSON.parse(readFileSync(compilerPath, "utf8"));
     assert.ok(isRecord(compiler));
-    compiler.exclude = ["coverage-probe.ts"];
+    compiler["exclude"] = ["coverage-probe.ts"];
     writeFileSync(compilerPath, JSON.stringify(compiler));
     const omitted = run();
     assert.equal(omitted.status, 1, omitted.stdout + omitted.stderr);
     assert.match(omitted.stderr, /Unowned compiler source: coverage-probe.ts/);
 
-    delete compiler.exclude;
-    assert.ok(isRecord(compiler.compilerOptions));
-    compiler.compilerOptions.strictBuiltinIteratorReturn = false;
+    delete compiler["exclude"];
+    assert.ok(isRecord(compiler["compilerOptions"]));
+    compiler["compilerOptions"]["strictBuiltinIteratorReturn"] = false;
     writeFileSync(compilerPath, JSON.stringify(compiler));
     const relaxed = run();
     assert.equal(relaxed.status, 1, relaxed.stdout + relaxed.stderr);

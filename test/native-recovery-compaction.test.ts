@@ -88,7 +88,7 @@ nodeTest(
     const notification = h.session.messages.find(
       (message) =>
         message.role === "custom" &&
-        (isRecord(message.details) ? message.details.kind : undefined) === "budget_limit",
+        (isRecord(message.details) ? message.details["kind"] : undefined) === "budget_limit",
     );
     assert.ok(notification?.role === "custom");
     const saved = h.goal();
@@ -607,7 +607,7 @@ for (const customCompactor of [false, true]) {
               if (
                 event.message.role !== "custom" ||
                 event.message.customType !== CUSTOM_ENTRY_TYPE ||
-                (isRecord(event.message.details) ? event.message.details.kind : undefined) !==
+                (isRecord(event.message.details) ? event.message.details["kind"] : undefined) !==
                   "continuation"
               ) {
                 return;
@@ -663,7 +663,7 @@ for (const customCompactor of [false, true]) {
         .findLast(
           (entry) =>
             entry.type === "custom_message" &&
-            (isRecord(entry.details) ? entry.details.kind : undefined) === "command_resume",
+            (isRecord(entry.details) ? entry.details["kind"] : undefined) === "command_resume",
         );
       assert.ok(resumed?.type === "custom_message");
       assert.equal(
@@ -726,7 +726,8 @@ nodeTest(
               (message) =>
                 message.role === "custom" &&
                 message.customType === CUSTOM_ENTRY_TYPE &&
-                (isRecord(message.details) ? message.details.kind : undefined) === "continuation",
+                (isRecord(message.details) ? message.details["kind"] : undefined) ===
+                  "continuation",
             ).length;
           });
         },

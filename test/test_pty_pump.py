@@ -1,9 +1,9 @@
 import errno
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
-from scripts.pty_pump import PtyPump
+from scripts.pty_pump import PtyPump, write_all
 
 
 class PtyPumpTest(unittest.TestCase):
@@ -43,3 +43,70 @@ class PtyPumpTest(unittest.TestCase):
         with self.assertRaises(OSError) as raised:
             self.terminal.wait_for(Mock(side_effect=[False, False]), "ready")
         self.assertEqual(raised.exception.errno, errno.EBADF)
+
+    @patch("scripts.pty_pump.select.select", return_value=([], [], []))
+    @patch("scripts.pty_pump.time.monotonic", side_effect=[100.0, 100.0, 130.0])
+    def test_wait_for_timeout_includes_label_and_output_path(self, _monotonic, _select):
+        with self.assertRaisesRegex(
+            RuntimeError,
+            r"Timed out waiting for held provider; inspect artifacts/probe",
+        ):
+            self.terminal.wait_for(lambda: False, "held provider")
+
+    @patch("scripts.pty_pump.select.select", return_value=([42], [], []))
+    @patch("scripts.pty_pump.os.write", side_effect=lambda _fd, chunk: len(chunk))
+    def test_responds_to_capability_queries_including_split_chunks(
+        self, write, _select
+    ):
+        chunks = [
+            b"boot\x1b",
+            b"[6",
+            b"n-mid-\x1b[",
+            b"c-tail",
+            b"-more-text",
+        ]
+        done_checks = [False, False, False, False, False, True]
+        with patch("scripts.pty_pump.os.read", side_effect=chunks):
+            self.terminal.wait_for(Mock(side_effect=done_checks), "queries")
+
+        self.assertEqual(
+            write.call_args_list,
+            [
+                call(42, b"\x1b[1;1R"),
+                call(42, b"\x1b[?1;2c"),
+            ],
+        )
+        self.assertEqual(bytes(self.terminal.raw), b"".join(chunks))
+
+    @patch("scripts.pty_pump.select.select", return_value=([42], [], []))
+    @patch("scripts.pty_pump.os.write", side_effect=lambda _fd, chunk: len(chunk))
+    def test_responds_to_capability_queries_in_arrival_order(self, write, _select):
+        chunks = [b"\x1b[c\x1b[6n"]
+        done_checks = [False, True]
+        with patch("scripts.pty_pump.os.read", side_effect=chunks):
+            self.terminal.wait_for(Mock(side_effect=done_checks), "ordered queries")
+
+        self.assertEqual(
+            write.call_args_list,
+            [
+                call(42, b"\x1b[?1;2c"),
+                call(42, b"\x1b[1;1R"),
+            ],
+        )
+
+    @patch("scripts.pty_pump.os.write", side_effect=[2, 5])
+    def test_write_all_retries_short_writes(self, write):
+        write_all(42, b"\x1b[?1;2c")
+        self.assertEqual(
+            write.call_args_list,
+            [
+                call(42, b"\x1b[?1;2c"),
+                call(42, b"?1;2c"),
+            ],
+        )
+
+    @patch("scripts.pty_pump.os.write", return_value=0)
+    def test_write_all_raises_on_zero_progress(self, _write):
+        with self.assertRaises(OSError) as raised:
+            write_all(42, b"abc")
+        self.assertEqual(raised.exception.errno, errno.EIO)

@@ -36,6 +36,7 @@ jobs:
   goal:
     name: Goal candidate evidence
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     environment: release
     env:
       PR_COVERED: ${{ inputs.pr-covered }}
@@ -56,10 +57,27 @@ jobs:
           node-version: "26.15.1"
           check-latest: true
           package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: extension/.python-version
       - name: Use the package's reviewed npm
+        shell: bash
         run: |
-          PM="$(jq -r '.packageManager' extension/package.json)"
-          npm exec --yes --package="$PM" -- npm install --global "$PM"
+          set -euo pipefail
+          PM="$(jq -er '.packageManager' extension/package.json)"
+          if [[ ! "$PM" =~ ^npm@(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]; then
+            printf 'Unexpected packageManager value: %s\n' "$PM" >&2
+            exit 1
+          fi
+          expected="${PM#npm@}"
+          if [ "$(npm --version)" != "$expected" ]; then
+            npm exec --yes --ignore-scripts --package="$PM" -- npm install --global --ignore-scripts "$PM"
+          fi
+          actual="$(npm --version)"
+          if [ "$actual" != "$expected" ]; then
+            printf 'Expected npm %s, got %s\n' "$expected" "$actual" >&2
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-candidate-${{ inputs.source-ref }}

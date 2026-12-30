@@ -269,7 +269,7 @@ nodeTest(
     const previous = h.session.messages.find(
       (m) =>
         m.role === "custom" &&
-        (isRecord(m.details) ? m.details.kind : undefined) === "continuation",
+        (isRecord(m.details) ? m.details["kind"] : undefined) === "continuation",
     );
     assert.ok(previous?.role === "custom");
     await h.session.sendCustomMessage(previous, { triggerTurn: true });

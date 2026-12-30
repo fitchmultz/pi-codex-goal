@@ -55,6 +55,7 @@ jobs:
   python-workflows:
     name: Python and workflow checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +66,8 @@ jobs:
           node-version: "26.15.1"
           check-latest: true
           package-manager-cache: false
+      - name: Install Node devDependencies for workflow lint
+        run: npm ci --ignore-scripts
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
@@ -99,10 +102,17 @@ jobs:
               ;;
           esac
           tool_dir="$(mktemp -d "$RUNNER_TEMP/quality-tools.XXXXXXXX")"
+          dl_dir="$(mktemp -d "$RUNNER_TEMP/quality-downloads.XXXXXXXX")"
+          cleanup() {
+            rm -rf -- "$dl_dir"
+          }
+          trap cleanup EXIT INT TERM
           fetch() {
-            curl -fsSL --retry 3 -o "$tool_dir/$1" "$2"
-            printf '%s  %s\n' "$3" "$tool_dir/$1" | sha256sum -c -
-            tar -xf "$tool_dir/$1" -C "$tool_dir" "$4"
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
+              --connect-timeout 30 --max-time 120 -fsSL --retry 3 --retry-delay 2 \
+              -o "$dl_dir/$1" -- "$2"
+            printf '%s  %s\n' "$3" "$dl_dir/$1" | sha256sum -c -
+            tar --no-same-owner -xf "$dl_dir/$1" -C "$tool_dir" "$4"
           }
           fetch shellcheck.tar.xz \
             "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.${shellcheck_arch}.tar.xz" \
@@ -132,6 +142,7 @@ jobs:
     if: ${{ !cancelled() }}
     name: compatibility / compatibility
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       npm_config_cache: ${{ github.workspace }}/.npm-cache
     steps:
@@ -166,10 +177,28 @@ jobs:
           check-latest: true
           package-manager-cache: false
       - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: extension/.python-version
+      - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
         name: Use the reviewed npm version
+        shell: bash
         run: |
-          PM="$(jq -r '.packageManager' automation/package.json)"
-          npm exec --yes --package="$PM" -- npm install --global "$PM"
+          set -euo pipefail
+          PM="$(jq -er '.packageManager' automation/package.json)"
+          if [[ ! "$PM" =~ ^npm@(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]; then
+            printf 'Unexpected packageManager value: %s\n' "$PM" >&2
+            exit 1
+          fi
+          expected="${PM#npm@}"
+          if [ "$(npm --version)" != "$expected" ]; then
+            npm exec --yes --ignore-scripts --package="$PM" -- npm install --global --ignore-scripts "$PM"
+          fi
+          actual="$(npm --version)"
+          if [ "$actual" != "$expected" ]; then
+            printf 'Expected npm %s, got %s\n' "$expected" "$actual" >&2
+            exit 1
+          fi
       - if: (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && inputs.fork-artifact == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

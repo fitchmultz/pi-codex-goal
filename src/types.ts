@@ -100,9 +100,3 @@ export interface GoalSnapshot {
   goal: ThreadGoal | null;
   hasGoal: boolean;
 }
-
-export interface SessionEntryLike {
-  type: string;
-  customType?: string;
-  data?: unknown;
-}

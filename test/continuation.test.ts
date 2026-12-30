@@ -603,25 +603,25 @@ nodeTest("goal tools return Codex-shaped response details", async () => {
     objective: "ship it",
     token_budget: 500_000,
   });
-  assert.ok(isRecord(created.details) && isRecord(created.details.goal));
+  assert.ok(isRecord(created.details) && isRecord(created.details["goal"]));
 
-  assert.equal(created.details.goal.objective, "ship it");
-  assert.equal(created.details.goal.tokenBudget, 500_000);
-  assert.equal(created.details.remainingTokens, 500_000);
-  assert.equal(created.details.completionBudgetReport, null);
+  assert.equal(created.details["goal"]["objective"], "ship it");
+  assert.equal(created.details["goal"]["tokenBudget"], 500_000);
+  assert.equal(created.details["remainingTokens"], 500_000);
+  assert.equal(created.details["completionBudgetReport"], null);
   const [content] = created.content;
   assert.ok(content?.type === "text");
   assert.deepEqual(JSON.parse(content.text), {
-    goal: created.details.goal,
+    goal: created.details["goal"],
     remainingTokens: 500_000,
     completionBudgetReport: null,
   });
 
   const completed = await harness.runTool("update_goal", { status: "complete" });
   assert.ok(isRecord(completed.details));
-  assert.ok(typeof completed.details.completionBudgetReport === "string");
+  assert.ok(typeof completed.details["completionBudgetReport"] === "string");
   assert.match(
-    completed.details.completionBudgetReport,
+    completed.details["completionBudgetReport"],
     /^Goal achieved\. Report final budget usage to the user:/,
   );
 });

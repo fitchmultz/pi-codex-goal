@@ -12,10 +12,10 @@ export interface QueuedGoalContextCarrier {
 export function isQueuedGoalContextCarrier(value: unknown): value is QueuedGoalContextCarrier {
   return (
     isRecord(value) &&
-    typeof value.role === "string" &&
-    typeof value.timestamp === "number" &&
-    (value.customType === undefined || typeof value.customType === "string") &&
-    (value.display === undefined || typeof value.display === "boolean")
+    typeof value["role"] === "string" &&
+    typeof value["timestamp"] === "number" &&
+    (value["customType"] === undefined || typeof value["customType"] === "string") &&
+    (value["display"] === undefined || typeof value["display"] === "boolean")
   );
 }
 
@@ -23,7 +23,7 @@ export function userContentFromUnknown(content: unknown): { type: "text"; text: 
   return Array.isArray(content)
     ? content.filter(
         (part: unknown): part is { type: "text"; text: string } =>
-          isRecord(part) && part.type === "text" && typeof part.text === "string",
+          isRecord(part) && part["type"] === "text" && typeof part["text"] === "string",
       )
     : [];
 }

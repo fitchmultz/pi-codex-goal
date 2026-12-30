@@ -315,10 +315,10 @@ nodeTest(
 
     await harness.reloadSession("reload");
     const { details } = await harness.runTool("get_goal", {});
-    assert.ok(isRecord(details) && isRecord(details.goal));
-    assert.equal(details.goal.status, "paused");
-    assert.equal(details.goal.tokensUsed, max);
-    assert.equal(details.goal.timeUsedSeconds, max);
+    assert.ok(isRecord(details) && isRecord(details["goal"]));
+    assert.equal(details["goal"]["status"], "paused");
+    assert.equal(details["goal"]["tokensUsed"], max);
+    assert.equal(details["goal"]["timeUsedSeconds"], max);
   },
 );
 
@@ -434,9 +434,9 @@ nodeTest(
       objective: "new objective",
       replace_existing: true,
     });
-    assert.ok(isRecord(created.details) && isRecord(created.details.goal));
+    assert.ok(isRecord(created.details) && isRecord(created.details["goal"]));
 
-    assert.equal(created.details.goal.objective, "new objective");
+    assert.equal(created.details["goal"]["objective"], "new objective");
     assert.equal(harness.snapshot().goal?.objective, "new objective");
     assert.equal(harness.snapshot().goal?.status, "active");
   },
@@ -449,9 +449,9 @@ nodeTest("create_goal replaces a completed goal", async () => {
   await harness.runTool("update_goal", { status: "complete" });
 
   const created = await harness.runTool("create_goal", { objective: "next objective" });
-  assert.ok(isRecord(created.details) && isRecord(created.details.goal));
+  assert.ok(isRecord(created.details) && isRecord(created.details["goal"]));
 
-  assert.equal(created.details.goal.objective, "next objective");
+  assert.equal(created.details["goal"]["objective"], "next objective");
   assert.equal(harness.snapshot().goal?.status, "active");
   assert.notEqual(harness.snapshot().goal?.goalId, completedGoalId);
 });
@@ -465,9 +465,9 @@ nodeTest("create_goal can explicitly replace a non-complete goal", async () => {
     objective: "replacement",
     replace_existing: true,
   });
-  assert.ok(isRecord(created.details) && isRecord(created.details.goal));
+  assert.ok(isRecord(created.details) && isRecord(created.details["goal"]));
 
-  assert.equal(created.details.goal.objective, "replacement");
+  assert.equal(created.details["goal"]["objective"], "replacement");
   assert.equal(harness.snapshot().goal?.status, "active");
   assert.notEqual(harness.snapshot().goal?.goalId, originalGoalId);
 });

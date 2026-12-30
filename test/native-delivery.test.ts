@@ -276,7 +276,7 @@ nodeTest(
               attached ||
               event.message.role !== "custom" ||
               event.message.customType !== CUSTOM_ENTRY_TYPE ||
-              (isRecord(event.message.details) ? event.message.details.kind : undefined) !==
+              (isRecord(event.message.details) ? event.message.details["kind"] : undefined) !==
                 "continuation"
             ) {
               return;
@@ -338,7 +338,7 @@ nodeTest(
       .find(
         (entry) =>
           entry.type === "custom_message" &&
-          (isRecord(entry.details) ? entry.details.objectiveRefresh : undefined) === true,
+          (isRecord(entry.details) ? entry.details["objectiveRefresh"] : undefined) === true,
       );
     assert.ok(first?.type === "custom_message" && Array.isArray(first.content));
     assert.deepEqual(
@@ -376,14 +376,14 @@ nodeTest(
       .filter(
         (entry) =>
           entry.type === "custom_message" &&
-          (isRecord(entry.details) ? entry.details.kind : undefined) === "continuation",
+          (isRecord(entry.details) ? entry.details["kind"] : undefined) === "continuation",
       );
     assert.equal(controls.length, 2);
     assert.equal(
       controls.filter(
         (entry) =>
           entry.type === "custom_message" &&
-          (isRecord(entry.details) ? entry.details.objectiveRefresh : undefined) === true,
+          (isRecord(entry.details) ? entry.details["objectiveRefresh"] : undefined) === true,
       ).length,
       1,
     );
@@ -430,7 +430,7 @@ for (const pendingGenuine of [true, false]) {
       // an inert cancellation turn. Only complete work after an actual delivery.
       const respond = (context: Context) => {
         requests.push(JSON.stringify(context.messages));
-        return finalized.at(-1)?.lifecycle === "delivered" && h.goal()?.status === "active"
+        return finalized.at(-1)?.["lifecycle"] === "delivered" && h.goal()?.status === "active"
           ? complete()
           : fauxAssistantMessage("No further goal work requested.");
       };
@@ -459,11 +459,11 @@ for (const pendingGenuine of [true, false]) {
         const a = old.details;
         const b = current.details;
         assert.ok(isRecord(a) && isRecord(b));
-        assert.ok(typeof a.goalId === "string");
-        assert.equal(a.goalId, b.goalId);
-        assert.notEqual(a.generation, b.generation);
-        assert.notEqual(a.deliveryId, b.deliveryId);
-        const genuine = `<pi_goal_continuation goal_id="${a.goalId}">\nKEEP_QUEUED_GENUINE_CAPTION\n</pi_goal_continuation>`;
+        assert.ok(typeof a["goalId"] === "string");
+        assert.equal(a["goalId"], b["goalId"]);
+        assert.notEqual(a["generation"], b["generation"]);
+        assert.notEqual(a["deliveryId"], b["deliveryId"]);
+        const genuine = `<pi_goal_continuation goal_id="${a["goalId"]}">\nKEEP_QUEUED_GENUINE_CAPTION\n</pi_goal_continuation>`;
         if (pendingGenuine) {
           await h.session.followUp(genuine, [oversizedImage()]);
         }
@@ -486,17 +486,18 @@ for (const pendingGenuine of [true, false]) {
         assert.equal(h.goal()?.status, "complete");
         assert.ok(
           finalized.some(
-            (details) => details.deliveryId === a.deliveryId && details.lifecycle === "cancelled",
+            (details) =>
+              details["deliveryId"] === a["deliveryId"] && details["lifecycle"] === "cancelled",
           ),
         );
-        const delivered = finalized.filter((details) => details.lifecycle === "delivered");
+        const delivered = finalized.filter((details) => details["lifecycle"] === "delivered");
         assert.equal(delivered.length, 1);
         const [delivery] = delivered;
-        assert.equal(delivery?.goalId, b.goalId);
-        assert.notEqual(delivery?.deliveryId, a.deliveryId);
+        assert.equal(delivery?.["goalId"], b["goalId"]);
+        assert.notEqual(delivery?.["deliveryId"], a["deliveryId"]);
         assert.equal(
-          delivery?.generation,
-          b.generation,
+          delivery?.["generation"],
+          b["generation"],
           "only the current activation can deliver work, including fresh recovery after native queue discard",
         );
         const calls = h.faux.state.callCount;
@@ -600,7 +601,7 @@ for (const transition of ["complete", "clear", "replace"] as const) {
           .filter(
             (entry) =>
               entry.type === "custom_message" &&
-              (isRecord(entry.details) ? entry.details.lifecycle : undefined) === "cancelled",
+              (isRecord(entry.details) ? entry.details["lifecycle"] : undefined) === "cancelled",
           );
         assert.equal(
           cancelled.length,

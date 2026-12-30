@@ -153,8 +153,8 @@ nodeTest(
     assert.equal(harness.entries.length, 1);
     const entry = harness.entries[0];
     assert.ok(isRecord(entry));
-    assert.equal(entry.kind, "host_overflow_cap_reset");
-    assert.equal(entry.active, true);
+    assert.equal(entry["kind"], "host_overflow_cap_reset");
+    assert.equal(entry["active"], true);
   },
 );
 
@@ -173,8 +173,8 @@ nodeTest(
     assert.equal(harness.entries.length, 1);
     const entry = harness.entries[0];
     assert.ok(isRecord(entry));
-    assert.equal(entry.kind, "host_overflow_cap_reset");
-    assert.equal(entry.active, true);
+    assert.equal(entry["kind"], "host_overflow_cap_reset");
+    assert.equal(entry["active"], true);
   },
 );
 
@@ -191,6 +191,6 @@ nodeTest("persistHostOverflowUserReset appends only when phase changes", () => {
   assert.equal(harness.entries.length, 2);
   const cleared = harness.entries[1];
   assert.ok(isRecord(cleared));
-  assert.equal(cleared.kind, "host_overflow_cap_reset");
-  assert.equal(cleared.active, false);
+  assert.equal(cleared["kind"], "host_overflow_cap_reset");
+  assert.equal(cleared["active"], false);
 });

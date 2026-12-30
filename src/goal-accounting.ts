@@ -1,8 +1,9 @@
-import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import { budgetLimitPrompt } from "./prompts.ts";
 import { applyUsage, isAccountableGoal } from "./state.ts";
 import { CUSTOM_ENTRY_TYPE, saturatingAddNonNegativeSafeInt, type ThreadGoal } from "./types.ts";
+import { isRecord } from "./validation.ts";
 
 export interface AccountingState {
   activeGoalId: string | null;
@@ -43,21 +44,39 @@ export function assistantTurnTokens(message: AssistantTurnMessage): number {
 
 /** Native child IDs extend the calling ID with /n; their usage belongs to its response. */
 export function assistantTurnTokensForToolCall(
-  entries: SessionEntry[],
+  entries: readonly unknown[],
   toolCallId: string,
 ): number {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
-    if (entry?.type !== "message" || entry.message.role !== "assistant") {
+    if (!isRecord(entry) || entry["type"] !== "message") {
       continue;
     }
-    return entry.message.content.some(
-      (part) =>
-        part.type === "toolCall" &&
-        (part.id === toolCallId || toolCallId.startsWith(`${part.id}/`)),
-    )
-      ? assistantTurnTokens(entry.message)
-      : 0;
+    const message = entry["message"];
+    if (!isRecord(message) || message["role"] !== "assistant") {
+      continue;
+    }
+    const { content, usage } = message;
+    if (!Array.isArray(content) || !isRecord(usage)) {
+      return 0;
+    }
+    const { input, output } = usage;
+    if (
+      typeof input !== "number" ||
+      !Number.isFinite(input) ||
+      typeof output !== "number" ||
+      !Number.isFinite(output)
+    ) {
+      return 0;
+    }
+    const callsTool = content.some((part: unknown) => {
+      if (!isRecord(part) || part["type"] !== "toolCall") {
+        return false;
+      }
+      const id = part["id"];
+      return typeof id === "string" && (id === toolCallId || toolCallId.startsWith(`${id}/`));
+    });
+    return callsTool ? saturatingAddNonNegativeSafeInt(input, output) : 0;
   }
   return 0;
 }

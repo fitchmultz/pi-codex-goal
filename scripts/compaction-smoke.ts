@@ -19,30 +19,36 @@ import { compactContinuationPrompt, escapeXmlText } from "../src/prompts.ts";
 import { reconstructGoal } from "../src/state.ts";
 import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
+import { assertSafeFilename, parseJson } from "./automation.ts";
 import type { Usage, AssistantMessage } from "@earendil-works/pi-ai";
 
 const PhaseParams = Type.Object({ phase: Type.Integer({ minimum: 1, maximum: 4 }) });
 type UsageObservation =
   | ({ source: "summary"; epoch: number } & Partial<Usage>)
   | ({ source: "work"; epoch: number } & Pick<AssistantMessage, "model" | "stopReason"> & Usage);
+type ActiveSession = Awaited<ReturnType<typeof createAgentSession>>["session"];
 
-const { values } = parseArgs({
-  options: {
-    live: { type: "boolean", default: false },
-    models: {
-      type: "string",
-      default: "global.openai.gpt-6.2-sol,global.anthropic.claude-haiku-5-5",
-    },
-    output: { type: "string" },
-  },
-});
-if (!values.live) {
-  throw new Error("Paid model calls require the explicit --live flag");
+interface RuntimeInterruptState {
+  activeSession: ActiveSession | null;
+  signal: "SIGINT" | "SIGTERM" | null;
 }
-const output = values.output ?? mkdtempSync(join(tmpdir(), "goal-compaction-live-"));
-mkdirSync(output, { recursive: true });
-const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
-const results: Array<{ passed: boolean }> = [];
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isTextPart(part: unknown): part is { type: "text"; text: string } {
+  return (
+    isRecord(part) &&
+    !Array.isArray(part) &&
+    part["type"] === "text" &&
+    typeof part["text"] === "string"
+  );
+}
+
+function isContinuationDetails(details: unknown): boolean {
+  return isRecord(details) && !Array.isArray(details) && details["kind"] === "continuation";
+}
 
 function textOf(message: { content?: unknown }): string {
   if (typeof message.content === "string") {
@@ -50,21 +56,65 @@ function textOf(message: { content?: unknown }): string {
   }
   return Array.isArray(message.content)
     ? message.content
-        .filter(
-          (part): part is { type: "text"; text: string } =>
-            isRecord(part) && part.type === "text" && typeof part.text === "string",
-        )
+        .filter(isTextPart)
         .map((part) => part.text)
         .join("\n")
     : "";
 }
 
-for (const id of values.models.split(",")) {
+async function cleanupSession(session: ActiveSession): Promise<string | null> {
+  const errors: string[] = [];
+  try {
+    await session.abort();
+  } catch (cause) {
+    errors.push(`abort: ${errorMessage(cause)}`);
+  }
+  try {
+    await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  } catch (cause) {
+    errors.push(`session_shutdown: ${errorMessage(cause)}`);
+  }
+  try {
+    session.dispose();
+  } catch (cause) {
+    errors.push(`dispose: ${errorMessage(cause)}`);
+  }
+  return errors.length > 0 ? errors.join("; ") : null;
+}
+
+async function waitForGoalCompletion(
+  session: ActiveSession,
+  interruptState: RuntimeInterruptState,
+): Promise<void> {
+  const deadline = Date.now() + 120_000;
+  while (reconstructGoal(session.sessionManager.getBranch()).goal?.status !== "complete") {
+    if (interruptState.signal !== null) {
+      throw new Error(`Interrupted by ${interruptState.signal}`);
+    }
+    assert.equal(
+      reconstructGoal(session.sessionManager.getBranch()).goal?.status,
+      "active",
+      "an incomplete test goal must remain active",
+    );
+    assert.ok(Date.now() < deadline, "goal must complete without a stalled continuation");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+  }
+}
+
+async function runModelQualification(
+  id: string,
+  output: string,
+  modelRuntime: ModelRuntime,
+  interruptState: RuntimeInterruptState,
+): Promise<{ passed: boolean }> {
   const selected = modelRuntime.getModel("amazon-bedrock", id);
   if (!selected) {
     throw new Error(`Missing configured model: amazon-bedrock/${id}`);
   }
-  const root = join(output, id.replaceAll("/", "-"));
+  const safeModelDir = assertSafeFilename(id.replaceAll("/", "-"), "model output directory");
+  const root = join(output, safeModelDir);
   const cwd = join(root, "project"),
     agentDir = join(root, "agent");
   mkdirSync(cwd, { recursive: true });
@@ -131,7 +181,7 @@ for (const id of values.models.split(",")) {
           !(
             message.role === "custom" &&
             message.customType === CUSTOM_ENTRY_TYPE &&
-            (isRecord(message.details) ? message.details.kind : undefined) === "continuation"
+            isContinuationDetails(message.details)
           ),
           "goal control messages must not reach the summarizer",
         );
@@ -164,8 +214,7 @@ for (const id of values.models.split(",")) {
         compactions > 0 &&
         event.message.role === "custom" &&
         event.message.customType === CUSTOM_ENTRY_TYPE &&
-        (isRecord(event.message.details) ? event.message.details.kind : undefined) ===
-          "continuation" &&
+        isContinuationDetails(event.message.details) &&
         textOf(event.message).includes("<untrusted_objective>")
       ) {
         assert.ok(
@@ -203,6 +252,10 @@ for (const id of values.models.split(",")) {
   });
   let error: string | null = null;
   try {
+    interruptState.activeSession = session;
+    if (interruptState.signal !== null) {
+      throw new Error(`Interrupted by ${interruptState.signal}`);
+    }
     await session.bindExtensions({
       mode: "print",
       onError(failure) {
@@ -268,7 +321,10 @@ for (const id of values.models.split(",")) {
       ) {
         throw new Error("bounded qualification request limit reached");
       }
-      const messages: unknown = JSON.parse(JSON.stringify(context.messages));
+      const messages: unknown = parseJson(
+        JSON.stringify(context.messages),
+        "provider context messages",
+      );
       assert.ok(Array.isArray(messages));
       const previous = requests.findLast((request) => request.kind === "work");
       if (kind === "work" && previous?.epoch === compactions) {
@@ -287,18 +343,7 @@ for (const id of values.models.split(",")) {
     await session.prompt(
       "Pursue the saved goal now. Call exactly one perform_phase per assistant response, with the next numbered phase. Wait for its receipt before choosing the next phase; do not batch phases. After each receipt, if phases remain, end this run with a short progress report and let the normal goal continuation start the next phase. Do not declare waiting or pause. Use its verification receipts for the completion audit. Continue until all four phases are verified and update_goal succeeds with status complete.",
     );
-    const deadline = Date.now() + 120_000;
-    while (reconstructGoal(session.sessionManager.getBranch()).goal?.status !== "complete") {
-      assert.equal(
-        reconstructGoal(session.sessionManager.getBranch()).goal?.status,
-        "active",
-        "an incomplete test goal must remain active",
-      );
-      assert.ok(Date.now() < deadline, "goal must complete without a stalled continuation");
-      await new Promise((resolve) => {
-        setTimeout(resolve, 20);
-      });
-    }
+    await waitForGoalCompletion(session, interruptState);
     await session.waitForIdle();
     assert.equal(phase, 4);
     assert.equal(compactions, 1);
@@ -308,11 +353,7 @@ for (const id of values.models.split(",")) {
     const compactIndex = entries.findLastIndex((entry) => entry.type === "compaction");
     const continuations = entries
       .slice(compactIndex + 1)
-      .filter(
-        (entry) =>
-          entry.type === "custom_message" &&
-          (isRecord(entry.details) ? entry.details.kind : undefined) === "continuation",
-      );
+      .filter((entry) => entry.type === "custom_message" && isContinuationDetails(entry.details));
     const fullGoals = continuations.filter(
       (entry) => entry.type === "custom_message" && textOf(entry).includes("<untrusted_objective>"),
     );
@@ -329,11 +370,14 @@ for (const id of values.models.split(",")) {
       );
     }
   } catch (cause) {
-    error = cause instanceof Error ? cause.message : String(cause);
+    error = errorMessage(cause);
   } finally {
-    await session.abort();
-    await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-    session.dispose();
+    interruptState.activeSession = null;
+    const cleanupError = await cleanupSession(session);
+    if (cleanupError !== null) {
+      console.error(`${id}: cleanup failed: ${cleanupError}`);
+      error ??= cleanupError;
+    }
   }
   const result = {
     model: `amazon-bedrock/${id}`,
@@ -347,9 +391,15 @@ for (const id of values.models.split(",")) {
     summaryRequests: requests.filter((request) => request.kind === "summary").length,
     usage,
   };
-  results.push(result);
-  writeFileSync(join(root, "report.json"), JSON.stringify(result, null, 2) + "\n");
-  writeFileSync(join(root, "request-trace.json"), JSON.stringify(requests, null, 2) + "\n");
+  try {
+    writeFileSync(join(root, "report.json"), JSON.stringify(result, null, 2) + "\n");
+    writeFileSync(join(root, "request-trace.json"), JSON.stringify(requests, null, 2) + "\n");
+  } catch (writeError) {
+    const writeFailure = `failed to write evidence: ${errorMessage(writeError)}`;
+    console.error(`${id}: ${writeFailure}`);
+    result.passed = false;
+    result.error = result.error === null ? writeFailure : `${result.error}; ${writeFailure}`;
+  }
   console.log(
     JSON.stringify({
       ...result,
@@ -357,9 +407,80 @@ for (const id of values.models.split(",")) {
       cacheReads: usage.filter((row) => row.source === "work").map((row) => row.cacheRead),
     }),
   );
+  return result;
 }
-writeFileSync(join(output, "report.json"), JSON.stringify(results, null, 2) + "\n");
-console.log(`Reports: ${output}`);
-if (results.some((result) => !result.passed)) {
+
+const { values } = parseArgs({
+  options: {
+    live: { type: "boolean", default: false },
+    models: {
+      type: "string",
+      default: "global.openai.gpt-6.2-sol,global.anthropic.claude-haiku-5-5",
+    },
+    output: { type: "string" },
+  },
+});
+if (!values.live) {
+  throw new Error("Paid model calls require the explicit --live flag");
+}
+const output = values.output ?? mkdtempSync(join(tmpdir(), "goal-compaction-live-"));
+mkdirSync(output, { recursive: true });
+const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false });
+const results: Array<{ passed: boolean }> = [];
+const interruptState: RuntimeInterruptState = { activeSession: null, signal: null };
+
+function handleInterrupt(signal: "SIGINT" | "SIGTERM"): void {
+  if (interruptState.signal !== null) {
+    return;
+  }
+  interruptState.signal = signal;
+  process.exitCode = signal === "SIGINT" ? 130 : 143;
+  const session = interruptState.activeSession;
+  if (session !== null) {
+    session.abort().catch((cause: unknown) => {
+      console.error(`Failed to abort session on ${signal}: ${errorMessage(cause)}`);
+    });
+  }
+}
+
+const onSigInt = () => {
+  handleInterrupt("SIGINT");
+};
+const onSigTerm = () => {
+  handleInterrupt("SIGTERM");
+};
+process.on("SIGINT", onSigInt);
+process.on("SIGTERM", onSigTerm);
+
+let summaryWriteError: unknown = null;
+try {
+  for (const id of values.models.split(",")) {
+    if (interruptState.signal !== null) {
+      break;
+    }
+    results.push(await runModelQualification(id, output, modelRuntime, interruptState));
+  }
+} finally {
+  process.off("SIGINT", onSigInt);
+  process.off("SIGTERM", onSigTerm);
+  try {
+    writeFileSync(join(output, "report.json"), JSON.stringify(results, null, 2) + "\n");
+    console.log(`Reports: ${output}`);
+  } catch (writeError) {
+    summaryWriteError = writeError;
+    console.error(`Failed to write summary report: ${errorMessage(writeError)}`);
+    if (interruptState.signal === null) {
+      process.exitCode = 1;
+    }
+  }
+  await modelRuntime.dispose();
+}
+if (summaryWriteError !== null && interruptState.signal === null) {
+  process.exitCode = 1;
+  throw summaryWriteError instanceof Error
+    ? summaryWriteError
+    : new Error(errorMessage(summaryWriteError));
+}
+if (interruptState.signal === null && results.some((result) => !result.passed)) {
   process.exitCode = 1;
 }

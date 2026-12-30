@@ -64,17 +64,16 @@ function lintJson(
   const result = spawnSync(process.execPath, args, { cwd, encoding: "utf8" });
   assert.ok(result.status === 0 || result.status === 1, result.stdout + result.stderr);
   const parsed: unknown = JSON.parse(result.stdout);
-  assert.ok(isRecord(parsed) && Array.isArray(parsed.diagnostics));
+  assert.ok(isRecord(parsed) && Array.isArray(parsed["diagnostics"]));
+  const diagnostics: readonly unknown[] = parsed["diagnostics"];
   const byFile = new Map<string, Set<string>>();
-  for (const diagnostic of parsed.diagnostics) {
-    assert.ok(
-      isRecord(diagnostic) &&
-        typeof diagnostic.filename === "string" &&
-        typeof diagnostic.code === "string",
-    );
-    const normalized = relative(directory, resolve(cwd, diagnostic.filename)).replaceAll("\\", "/");
+  for (const diagnostic of diagnostics) {
+    assert.ok(isRecord(diagnostic));
+    const { filename, code } = diagnostic;
+    assert.ok(typeof filename === "string" && typeof code === "string");
+    const normalized = relative(directory, resolve(cwd, filename)).replaceAll("\\", "/");
     const codes = byFile.get(normalized) ?? new Set<string>();
-    codes.add(diagnostic.code);
+    codes.add(code);
     byFile.set(normalized, codes);
   }
   return byFile;
@@ -110,6 +109,10 @@ nodeTest(
         "repo-policy(no-test-imports)",
       ],
       "scripts/script-import.ts": [
+        'import { scenario } from "../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
+        "repo-policy(no-test-imports)",
+      ],
+      "extensions/entry-import.ts": [
         'import { scenario } from "../test/support/scenarios.ts";\nexport const value: number = scenario;\n',
         "repo-policy(no-test-imports)",
       ],

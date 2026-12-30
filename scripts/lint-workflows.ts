@@ -1,15 +1,36 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
+import {
+  LineCounter,
+  isAlias,
+  isMap,
+  isPair,
+  isScalar,
+  isSeq,
+  parseDocument,
+  type Node,
+  type Pair,
+} from "yaml";
 import { isRecord } from "../src/validation.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const WORKFLOWS_DIR = ".github/workflows";
+const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const QUEUE_WORKFLOW = ".github/workflows/npm-version.yml";
 const QUEUE_MESSAGE_PREFIX = 'unexpected key "queue" for "concurrency" section';
 
-type ActionlintDiagnostic = {
+const FIRST_PARTY_WORKFLOW_MAIN_RE =
+  /^fitchmultz\/\.github\/\.github\/workflows\/[A-Za-z0-9._-]+\.yml@main$/;
+const COMMIT_SHA_PIN_RE = /^[^@\s]+@[0-9a-f]{40}$/;
+const DOCKER_DIGEST_PIN_RE = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/;
+const IMAGE_DIGEST_PIN_RE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
+const SHELL_EXT_RE = /\.(?:sh|bash)$/;
+const SHELL_SHEBANG_RE =
+  /^#![ \t]*(?:\/usr\/bin\/env[ \t]+(?:-S[ \t]+)?)?(?:[^\s]*\/)?(?:sh|bash|dash)(?:[ \t]|$)/;
+
+export type ActionlintDiagnostic = {
   readonly filepath: string;
   readonly line: number;
   readonly column: number;
@@ -18,80 +39,179 @@ type ActionlintDiagnostic = {
   readonly snippet?: string;
 };
 
-function findTopLevelConcurrencyQueueMaxLine(source: string): number {
-  const lines = source.split(/\r?\n/);
-  let inConcurrency = false;
-  let concurrencyIndent: number | undefined;
-  const matches: number[] = [];
+function scalarString(node: unknown): string | undefined {
+  return isScalar(node) && typeof node.value === "string" ? node.value : undefined;
+}
 
-  for (const [index, line] of lines.entries()) {
-    if (/^(?:concurrency|'concurrency'|"concurrency")[ \t]*:(?:[ \t]+#.*)?[ \t]*$/.test(line)) {
-      inConcurrency = true;
-      concurrencyIndent = undefined;
-      continue;
+function mappingEntries(node: unknown): Pair<Node, Node>[] {
+  return isMap(node) ? node.items.filter(isPair<Node, Node>) : [];
+}
+
+function mappingEntry(node: unknown, name: string): Pair<Node, Node> | undefined {
+  return mappingEntries(node).find(({ key }) => scalarString(key) === name);
+}
+
+function nodeLine(lineCounter: LineCounter, node: Node): number {
+  assert.ok(node.range);
+  return lineCounter.linePos(node.range[0]).line;
+}
+
+function validateUsesValue(
+  filePath: string,
+  lineNumber: number,
+  value: string,
+): string | undefined {
+  if (value.startsWith("./")) {
+    return;
+  }
+  if (value.startsWith("docker://")) {
+    if (DOCKER_DIGEST_PIN_RE.test(value)) {
+      return;
     }
-    if (!inConcurrency) {
-      continue;
-    }
-    if (/^[ \t]*(?:#.*)?$/.test(line)) {
-      continue;
-    }
-    if (/^[^\s#]/.test(line)) {
-      inConcurrency = false;
-      concurrencyIndent = undefined;
-      continue;
-    }
-    const indentMatch = /^([ \t]+)/.exec(line);
-    const indent = indentMatch?.[1]?.length ?? 0;
-    concurrencyIndent ??= indent;
-    if (indent !== concurrencyIndent) {
-      continue;
-    }
-    if (/^[ \t]+(?:queue|'queue'|"queue")[ \t]*:(?:[ \t]|$)/.test(line)) {
-      assert.match(
-        line,
-        /^[ \t]+(?:queue|'queue'|"queue")[ \t]*:[ \t]+(?:"max"|'max'|max)(?:[ \t]+#.*)?[ \t]*$/,
-        `${QUEUE_WORKFLOW}:${String(index + 1)}: top-level concurrency.queue must be set to max`,
+    return `${filePath}:${String(lineNumber)}: docker uses "${value}" must be pinned to a @sha256:<64-hex> digest`;
+  }
+  if (FIRST_PARTY_WORKFLOW_MAIN_RE.test(value)) {
+    return;
+  }
+  if (COMMIT_SHA_PIN_RE.test(value)) {
+    return;
+  }
+  return `${filePath}:${String(lineNumber)}: external uses "${value}" must be pinned to a 40-char lowercase commit SHA`;
+}
+
+function validateImageValue(
+  filePath: string,
+  lineNumber: number,
+  value: string,
+): string | undefined {
+  if (IMAGE_DIGEST_PIN_RE.test(value)) {
+    return;
+  }
+  return `${filePath}:${String(lineNumber)}: container/service image "${value}" must be pinned to a @sha256:<64-hex> digest`;
+}
+
+export function verifyWorkflowPins(filePath: string, source: string): string[] {
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(source, { lineCounter, prettyErrors: false });
+  if (doc.errors.length > 0) {
+    return doc.errors.map(
+      ({ message, pos }) =>
+        `${filePath}:${String(lineCounter.linePos(pos[0]).line)}: invalid workflow YAML: ${message}`,
+    );
+  }
+
+  const errors: string[] = [];
+  const resolveAlias = (node: Node | null | undefined): Node | null | undefined =>
+    isAlias(node) ? node.resolve(doc) : node;
+  const checkPin = (
+    entry: Pair<Node, Node> | undefined,
+    validate: typeof validateUsesValue,
+  ): void => {
+    if (entry !== undefined) {
+      const error = validate(
+        filePath,
+        nodeLine(lineCounter, entry.key),
+        scalarString(resolveAlias(entry.value)) ?? "",
       );
-      matches.push(index + 1);
+      if (error !== undefined) {
+        errors.push(error);
+      }
+    }
+  };
+
+  const jobs = resolveAlias(mappingEntry(doc.contents, "jobs")?.value);
+  for (const { value } of mappingEntries(jobs)) {
+    const job = resolveAlias(value);
+    checkPin(mappingEntry(job, "uses"), validateUsesValue);
+
+    const container = mappingEntry(job, "container");
+    const containerValue = resolveAlias(container?.value);
+    checkPin(
+      isMap(containerValue) ? mappingEntry(containerValue, "image") : container,
+      validateImageValue,
+    );
+
+    const services = resolveAlias(mappingEntry(job, "services")?.value);
+    for (const service of mappingEntries(services)) {
+      checkPin(mappingEntry(resolveAlias(service.value), "image"), validateImageValue);
+    }
+
+    const steps = resolveAlias(mappingEntry(job, "steps")?.value);
+    if (isSeq<Node>(steps)) {
+      for (const step of steps.items) {
+        checkPin(mappingEntry(resolveAlias(step), "uses"), validateUsesValue);
+      }
     }
   }
 
+  return errors;
+}
+
+export function findTopLevelConcurrencyQueueMaxLine(source: string): number {
+  const lineCounter = new LineCounter();
+  const doc = parseDocument(source, { lineCounter });
+  const concurrency = mappingEntry(doc.contents, "concurrency")?.value;
+  const queues = mappingEntries(concurrency).filter(({ key }) => scalarString(key) === "queue");
+
+  // Count the parsed pairs before checking parser errors to preserve the diagnostic for duplicates.
   assert.equal(
-    matches.length,
+    queues.length,
     1,
-    `${QUEUE_WORKFLOW} must declare exactly one top-level concurrency.queue: max entry (found ${String(matches.length)})`,
+    `${QUEUE_WORKFLOW} must declare exactly one top-level concurrency.queue: max entry (found ${String(queues.length)})`,
   );
-  const line = matches[0];
-  assert.ok(line !== undefined);
+  assert.equal(
+    doc.errors.length,
+    0,
+    `${QUEUE_WORKFLOW}: ${doc.errors.map(({ message }) => message).join("\n")}`,
+  );
+  const queue = queues[0];
+  assert.ok(queue !== undefined);
+  const line = nodeLine(lineCounter, queue.key);
+  assert.equal(
+    scalarString(queue.value),
+    "max",
+    `${QUEUE_WORKFLOW}:${String(line)}: top-level concurrency.queue must be set to max`,
+  );
   return line;
 }
 
-function parseDiagnostics(stdout: string): ActionlintDiagnostic[] {
+export function parseDiagnostics(stdout: string): ActionlintDiagnostic[] {
   const trimmed = stdout.trim();
   if (trimmed === "" || trimmed === "null") {
     return [];
   }
-  const parsed: unknown = JSON.parse(trimmed);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to parse actionlint JSON diagnostics: ${detail}`, { cause: error });
+  }
   assert.ok(Array.isArray(parsed), "Expected actionlint JSON diagnostic array");
   const diagnostics: ActionlintDiagnostic[] = [];
   for (const item of parsed) {
+    assert.ok(isRecord(item), "Unexpected actionlint diagnostic entry");
+    const filepath = item["filepath"];
+    const line = item["line"];
+    const column = item["column"];
+    const kind = item["kind"];
+    const message = item["message"];
+    const snippet = item["snippet"];
     assert.ok(
-      isRecord(item) &&
-        typeof item.filepath === "string" &&
-        typeof item.line === "number" &&
-        typeof item.column === "number" &&
-        typeof item.kind === "string" &&
-        typeof item.message === "string",
+      typeof filepath === "string" &&
+        typeof line === "number" &&
+        typeof column === "number" &&
+        typeof kind === "string" &&
+        typeof message === "string",
       "Unexpected actionlint diagnostic shape",
     );
     diagnostics.push({
-      filepath: item.filepath.replaceAll("\\", "/"),
-      line: item.line,
-      column: item.column,
-      kind: item.kind,
-      message: item.message,
-      ...(typeof item.snippet === "string" ? { snippet: item.snippet } : {}),
+      filepath: filepath.replaceAll("\\", "/"),
+      line,
+      column,
+      kind,
+      message,
+      ...(typeof snippet === "string" ? { snippet } : {}),
     });
   }
   return diagnostics;
@@ -110,27 +230,77 @@ function isAllowedQueueDiagnostic(
   );
 }
 
-function lintWorkflows(root: string): void {
-  const entries = readdirSync(join(root, WORKFLOWS_DIR), { withFileTypes: true })
-    .filter((entry) => entry.isFile() && /\.ya?ml$/.test(entry.name))
-    .map((entry) => `${WORKFLOWS_DIR}/${entry.name}`)
-    .sort((left, right) => left.localeCompare(right));
-  assert.ok(entries.length > 0, `No GitHub Actions workflows found under ${WORKFLOWS_DIR}`);
-
-  // actionlint silently skips shellcheck integration when shellcheck is missing.
-  const shellcheckProbe = spawnSync("shellcheck", ["--version"], { cwd: root, encoding: "utf8" });
-  if (shellcheckProbe.error) {
-    throw shellcheckProbe.error;
+function isRegularFile(fullPath: string): boolean {
+  try {
+    const stat = lstatSync(fullPath);
+    return stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    return false;
   }
-  assert.equal(shellcheckProbe.status, 0, `shellcheck unavailable: ${shellcheckProbe.stderr}`);
+}
 
-  const allowedQueueLine = entries.includes(QUEUE_WORKFLOW)
+export function listRepoFiles(root: string): string[] {
+  const result = spawnSync(
+    "git",
+    ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z"],
+    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (result.error) {
+    throw result.error;
+  }
+  assert.equal(result.status, 0, `git ls-files failed: ${result.stderr.trim()}`);
+  return result.stdout
+    .split("\0")
+    .filter((entry) => entry.length > 0 && isRegularFile(join(root, entry)))
+    .sort((left, right) => left.localeCompare(right));
+}
+
+export function discoverWorkflows(repoFiles: readonly string[]): string[] {
+  return repoFiles.filter((entry) => WORKFLOW_FILE_RE.test(entry));
+}
+
+export function isShellShebang(firstLine: string): boolean {
+  return SHELL_SHEBANG_RE.test(firstLine);
+}
+
+function readFirstLine(fullPath: string): string {
+  const buffer = Buffer.alloc(256);
+  const fd = openSync(fullPath, "r");
+  try {
+    const bytesRead = readSync(fd, buffer, 0, buffer.length, 0);
+    const chunk = buffer.toString("utf8", 0, bytesRead);
+    const newlineIndex = chunk.indexOf("\n");
+    const rawLine = newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex);
+    return rawLine.replace(/\r$/, "");
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function discoverShellScripts(root: string, repoFiles: readonly string[]): string[] {
+  const scripts: string[] = [];
+  for (const filePath of repoFiles) {
+    if (SHELL_EXT_RE.test(filePath)) {
+      scripts.push(filePath);
+      continue;
+    }
+    const slashIndex = filePath.lastIndexOf("/");
+    const baseName = slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1);
+    if (!baseName.includes(".") && isShellShebang(readFirstLine(join(root, filePath)))) {
+      scripts.push(filePath);
+    }
+  }
+  return scripts;
+}
+
+function runActionlint(root: string, workflows: readonly string[]): boolean {
+  const allowedQueueLine = workflows.includes(QUEUE_WORKFLOW)
     ? findTopLevelConcurrencyQueueMaxLine(readFileSync(join(root, QUEUE_WORKFLOW), "utf8"))
     : undefined;
 
   const result = spawnSync(
     "actionlint",
-    ["-shellcheck", "shellcheck", "-format", "{{json .}}", ...entries],
+    ["-shellcheck", "shellcheck", "-format", "{{json .}}", ...workflows],
     { cwd: root, encoding: "utf8" },
   );
   if (result.error) {
@@ -151,18 +321,76 @@ function lintWorkflows(root: string): void {
   const unexpected = diagnostics.filter(
     (diagnostic) => !isAllowedQueueDiagnostic(diagnostic, allowedQueueLine),
   );
-  if (unexpected.length > 0) {
-    for (const diagnostic of unexpected) {
-      const location = `${diagnostic.filepath}:${String(diagnostic.line)}:${String(diagnostic.column)}`;
-      console.error(`${location}: ${diagnostic.message} [${diagnostic.kind}]`);
-      if (diagnostic.snippet !== undefined) {
-        console.error(diagnostic.snippet);
-      }
+  for (const diagnostic of unexpected) {
+    const location = `${diagnostic.filepath}:${String(diagnostic.line)}:${String(diagnostic.column)}`;
+    console.error(`${location}: ${diagnostic.message} [${diagnostic.kind}]`);
+    if (diagnostic.snippet !== undefined) {
+      console.error(diagnostic.snippet);
     }
+  }
+  return unexpected.length === 0;
+}
+
+function runShellcheckOnScripts(root: string, shellScripts: readonly string[]): boolean {
+  if (shellScripts.length === 0) {
+    return true;
+  }
+  const result = spawnSync("shellcheck", ["--", ...shellScripts], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    if (result.stdout.length > 0) {
+      process.stderr.write(result.stdout);
+    }
+    if (result.stderr.length > 0) {
+      process.stderr.write(result.stderr);
+    }
+    return false;
+  }
+  return true;
+}
+
+export function lintWorkflows(root: string): void {
+  const repoFiles = listRepoFiles(root);
+  const workflows = discoverWorkflows(repoFiles);
+  assert.ok(workflows.length > 0, `No GitHub Actions workflows found under ${WORKFLOWS_DIR}`);
+
+  // actionlint silently skips shellcheck integration when shellcheck is missing.
+  const shellcheckProbe = spawnSync("shellcheck", ["--version"], { cwd: root, encoding: "utf8" });
+  if (shellcheckProbe.error) {
+    throw shellcheckProbe.error;
+  }
+  assert.equal(shellcheckProbe.status, 0, `shellcheck unavailable: ${shellcheckProbe.stderr}`);
+
+  const actionlintOk = runActionlint(root, workflows);
+
+  const pinErrors: string[] = [];
+  for (const workflow of workflows) {
+    pinErrors.push(...verifyWorkflowPins(workflow, readFileSync(join(root, workflow), "utf8")));
+  }
+  for (const pinError of pinErrors) {
+    console.error(pinError);
+  }
+
+  const shellScripts = discoverShellScripts(root, repoFiles);
+  const shellcheckOk = runShellcheckOnScripts(root, shellScripts);
+
+  if (!actionlintOk || pinErrors.length > 0 || !shellcheckOk) {
     process.exitCode = 1;
   }
 }
 
 if (import.meta.main) {
-  lintWorkflows(ROOT);
+  if (process.argv.length > 2) {
+    console.error(
+      `scripts/lint-workflows.ts does not accept arguments: ${process.argv.slice(2).join(" ")}`,
+    );
+    process.exitCode = 1;
+  } else {
+    lintWorkflows(ROOT);
+  }
 }

@@ -13,9 +13,14 @@ import {
   type GoalSnapshot,
   type GoalStatus,
   type GoalUsage,
-  type SessionEntryLike,
   type ThreadGoal,
 } from "./types.ts";
+
+interface SessionEntryLike {
+  type: string;
+  customType?: string;
+  data?: unknown;
+}
 
 export const MIN_TOKEN_BUDGET = 500_000;
 export type TokenBudgetPolicy = number | "disabled";
@@ -207,6 +212,12 @@ function canApplyRuntimeUsageEntry(
     return false;
   }
   if (goal.status === "budgetLimited" && entry.status === "active") {
+    return false;
+  }
+  if (
+    entry.status === "budgetLimited" &&
+    statusAfterBudgetLimit("active", entry.usage.tokensUsed, goal.tokenBudget) !== "budgetLimited"
+  ) {
     return false;
   }
   return (

@@ -1,9 +1,12 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
+import { constants as osConstants } from "node:os";
 
 export const STATIC_CHECKS: readonly string[] = [
   "format:check",
   "lint",
   "policy:check",
+  "check:size",
+  "check:waivers",
   "test:quality",
   "pack:check",
 ];
@@ -27,6 +30,19 @@ export const CHECKS: readonly string[] = [
   ...WORKFLOW_CHECKS,
 ];
 
+const SIGNAL_NUMBERS = new Map<string, number>(Object.entries(osConstants.signals));
+
+function exitCodeFor(code: number | null, signal: NodeJS.Signals | null): number {
+  if (code !== null) {
+    return code;
+  }
+  if (signal !== null) {
+    const signalNumber = SIGNAL_NUMBERS.get(signal);
+    return signalNumber === undefined ? 1 : 128 + signalNumber;
+  }
+  return 1;
+}
+
 function checksForMode(mode: string | undefined): readonly string[] {
   switch (mode) {
     case undefined:
@@ -44,25 +60,78 @@ function checksForMode(mode: string | undefined): readonly string[] {
   }
 }
 
-function runCheck(name: string, npm: string): Promise<number> {
+function isEsrch(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ESRCH";
+}
+
+function runCheck(name: string, npm: string, liveChildren: Set<ChildProcess>): Promise<number> {
   return new Promise((done) => {
     const child = spawn(process.execPath, [npm, "run", name], { stdio: "inherit" });
+    liveChildren.add(child);
+    let settled = false;
+    const finish = (code: number) => {
+      liveChildren.delete(child);
+      if (!settled) {
+        settled = true;
+        done(code);
+      }
+    };
     child.once("error", (error) => {
       console.error(`${name}: ${error.message}`);
-      done(1);
+      finish(1);
     });
-    child.once("exit", (code) => {
-      done(code ?? 1);
+    child.once("exit", (code, signal) => {
+      finish(exitCodeFor(code, signal));
     });
   });
 }
 
 if (import.meta.main) {
-  const npm = process.env.npm_execpath;
-  if (npm === undefined) {
+  const npm = process.env["npm_execpath"];
+  if (npm === undefined || npm.trim().length === 0) {
     throw new Error("Run through npm run check so every gate uses the selected npm version.");
   }
+  if (process.argv.length > 3) {
+    throw new Error(`Unexpected extra arguments: ${process.argv.slice(3).join(" ")}`);
+  }
   const selected = checksForMode(process.argv[2]);
-  const codes = await Promise.all(selected.map((name) => runCheck(name, npm)));
-  process.exitCode = codes.every((code) => code === 0) ? 0 : 1;
+  const liveChildren = new Set<ChildProcess>();
+  const signalState: { received: "SIGINT" | "SIGTERM" | null } = { received: null };
+  const forwardSignal = (signal: "SIGINT" | "SIGTERM") => {
+    if (signalState.received === null) {
+      signalState.received = signal;
+    }
+    for (const child of liveChildren) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill(signal);
+        } catch (error) {
+          if (!isEsrch(error)) {
+            console.error(
+              `Failed to forward ${signal}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      }
+    }
+  };
+  const onSigInt = () => {
+    forwardSignal("SIGINT");
+  };
+  const onSigTerm = () => {
+    forwardSignal("SIGTERM");
+  };
+  process.on("SIGINT", onSigInt);
+  process.on("SIGTERM", onSigTerm);
+  try {
+    const codes = await Promise.all(selected.map((name) => runCheck(name, npm, liveChildren)));
+    if (signalState.received !== null) {
+      process.exitCode = exitCodeFor(null, signalState.received);
+    } else {
+      process.exitCode = codes.every((code) => code === 0) ? 0 : 1;
+    }
+  } finally {
+    process.off("SIGINT", onSigInt);
+    process.off("SIGTERM", onSigTerm);
+  }
 }

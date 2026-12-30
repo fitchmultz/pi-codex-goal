@@ -17,7 +17,10 @@ import {
   type GoalRecoveryMachineState,
 } from "./recovery-machine.ts";
 import { isRecoveryPendingAttention, reasonFromRecoveryPendingAttention } from "./recovery.ts";
-import { applyStaleQueuedWorkEffects, runStaleQueuedWorkPlan } from "./goal-runtime-event-utils.ts";
+import {
+  applyStaleQueuedWorkEffects,
+  runStaleQueuedWorkPlan,
+} from "./stale-queued-work-effects.ts";
 import type {
   GoalRuntimeSessionHandlerContext,
   GoalRuntimeEventHandlers,

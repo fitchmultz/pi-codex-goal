@@ -29,14 +29,17 @@ nodeTest(
   "package ships the TypeScript extension source plus create-goal prompt entrypoints",
   () => {
     const packageJson: unknown = JSON.parse(readFileSync("package.json", "utf8"));
-    assert.ok(isRecord(packageJson) && isRecord(packageJson.pi));
-    assert.deepEqual(packageJson.pi.extensions, ["./extensions"]);
-    assert.ok(Array.isArray(packageJson.files));
-    assert.ok(packageJson.files.includes("extensions"));
-    assert.ok(packageJson.files.includes("src"));
-    assert.ok(packageJson.files.includes("prompts"));
-    assert.ok(Array.isArray(packageJson.pi.prompts));
-    assert.ok(packageJson.pi.prompts.includes("./prompts"));
+    assert.ok(isRecord(packageJson));
+    const { pi, files } = packageJson;
+    assert.ok(isRecord(pi));
+    const { extensions, prompts } = pi;
+    assert.deepEqual(extensions, ["./extensions"]);
+    assert.ok(Array.isArray(files));
+    assert.ok(files.includes("extensions"));
+    assert.ok(files.includes("src"));
+    assert.ok(files.includes("prompts"));
+    assert.ok(Array.isArray(prompts));
+    assert.ok(prompts.includes("./prompts"));
   },
 );
 
@@ -45,7 +48,7 @@ nodeTest("create-goal prompt keeps package frontmatter and expected completion-a
   const metadata = frontmatter(prompt);
 
   assert.equal(
-    metadata.description,
+    metadata["description"],
     "Convert a plain task into a strict evidence-based pi-codex goal and create it",
   );
   assert.equal(metadata["argument-hint"], '"<task>"');
