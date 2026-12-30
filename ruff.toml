@@ -41,4 +41,4 @@ mypy-init-return = true
 
 [lint.per-file-ignores]
 "test/**" = ["S101", "ANN"]
-"scripts/**" = ["T20"]
+"scripts/delivery-ownership-pty.py" = ["T20"]
