@@ -25,8 +25,10 @@ const HOST_HASH_KEYS = [
   "runtimeGraphSha256",
 ] as const;
 
-interface CommonModule {
+interface WorkspaceModule {
   isolatedEnvironment: (root: string) => unknown;
+}
+interface JsonIoModule {
   readJson: (file: string) => unknown;
   sha256: (file: string) => unknown;
 }
@@ -40,7 +42,7 @@ interface HostsModule {
 }
 interface Automation {
   isolatedEnvironment: (root: string) => NodeJS.ProcessEnv;
-  readJson: CommonModule["readJson"];
+  readJson: JsonIoModule["readJson"];
   sha256: (file: string) => string;
   prepareHost: (
     directory: string,
@@ -54,10 +56,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && !Array.isArray(value);
 }
 
-function isCommonModule(value: unknown): value is CommonModule {
+function isWorkspaceModule(value: unknown): value is WorkspaceModule {
+  return isPlainRecord(value) && typeof value["isolatedEnvironment"] === "function";
+}
+
+function isJsonIoModule(value: unknown): value is JsonIoModule {
   return (
     isPlainRecord(value) &&
-    typeof value["isolatedEnvironment"] === "function" &&
     typeof value["readJson"] === "function" &&
     typeof value["sha256"] === "function"
   );
@@ -175,18 +180,17 @@ export function verifyCandidateHosts(expected: unknown, actual: unknown): void {
 
 /** Adapt the selected shared automation's JavaScript API without trusting its return values. */
 export async function loadAutomation(directory: string): Promise<Automation> {
-  const common: unknown = await import(
-    pathToFileURL(join(resolve(directory), "scripts/common.mjs")).href
-  );
-  const hosts: unknown = await import(
-    pathToFileURL(join(resolve(directory), "scripts/hosts.mjs")).href
-  );
-  assert.ok(isCommonModule(common), "Shared automation must export common functions");
+  const scripts = resolve(directory, "scripts");
+  const workspace: unknown = await import(pathToFileURL(join(scripts, "workspace.mjs")).href);
+  const jsonIo: unknown = await import(pathToFileURL(join(scripts, "json-io.mjs")).href);
+  const hosts: unknown = await import(pathToFileURL(join(scripts, "hosts.mjs")).href);
+  assert.ok(isWorkspaceModule(workspace), "Shared workspace must export isolatedEnvironment");
+  assert.ok(isJsonIoModule(jsonIo), "Shared JSON I/O must export readJson and sha256");
   assert.ok(isHostsModule(hosts), "Shared automation must export prepareHost");
   return {
     readJson(file) {
       try {
-        return common.readJson(file);
+        return jsonIo.readJson(file);
       } catch (error) {
         if (error instanceof SyntaxError) {
           throw new SyntaxError(`${file}: invalid JSON: ${error.message}`, { cause: error });
@@ -195,12 +199,12 @@ export async function loadAutomation(directory: string): Promise<Automation> {
       }
     },
     isolatedEnvironment(root) {
-      const env = common.isolatedEnvironment(root);
+      const env = workspace.isolatedEnvironment(root);
       assert.ok(isStringRecord(env), "Shared automation must return a string environment");
       return env;
     },
     sha256(file) {
-      const hash = common.sha256(file);
+      const hash = jsonIo.sha256(file);
       assert.ok(typeof hash === "string", "Shared automation must return a SHA-256 string");
       return hash;
     },

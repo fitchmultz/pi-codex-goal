@@ -9,9 +9,11 @@ Node.js 26.13.1+ (`>=26.13.1`) is tested and supported. The package's `engines.n
 Use the `npm` version in `packageManager` and the `python3` version in [`.python-version`](../.python-version). The full gate uses `sh`, `node`, `shellcheck`, `actionlint`, `ruff`, and `ty`.
 
 ```sh
-npm ci --ignore-scripts
+npm ci
 npm run check
 ```
+
+The project `.npmrc` disables lifecycle scripts, including `prepublishOnly` during `npm publish`. Run the checks explicitly as shown above. Publish releases through the qualified OIDC workflow.
 
 `npm run check` (also `check:compat` and `prepublishOnly`) runs independent checks and fails if any fail. [package.json](../package.json) defines the commands, and [scripts/check.ts](../scripts/check.ts) groups them. CI splits them across three jobs:
 
