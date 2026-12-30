@@ -9,7 +9,7 @@ import type {
 import { goalDeliveryDetails } from "./goal-delivery.ts";
 import { CUSTOM_ENTRY_TYPE } from "./types.ts";
 import { cancelQueuedGoalWork } from "./queued-goal-work.ts";
-import { applyStaleQueuedWorkEffects } from "./goal-runtime-event-utils.ts";
+import { applyStaleQueuedWorkEffects } from "./stale-queued-work-effects.ts";
 import type {
   GoalRuntimeInputContextHandlerContext,
   GoalRuntimeEventHandlers,

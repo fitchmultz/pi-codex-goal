@@ -30,16 +30,6 @@ import type {
   TerminalCleanup,
 } from "./stale-queued-work-types.ts";
 
-export type {
-  AgentEndMessage,
-  StaleQueuedWorkEffect,
-  StaleQueuedWorkEvent,
-  StaleQueuedWorkLifecycleKind,
-  StaleQueuedWorkPlan,
-  StaleQueuedWorkState,
-  StaleQueuedWorkTransitionResult,
-} from "./stale-queued-work-types.ts";
-
 function emptyPlan(): StaleQueuedWorkPlan {
   return { skip: false, effects: [] };
 }

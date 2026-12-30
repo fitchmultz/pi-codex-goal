@@ -3,22 +3,9 @@ export interface ClipboardCopyResult {
   message?: string;
 }
 
-let copyToClipboardPromise: Promise<(text: string) => Promise<void>> | undefined;
-
-function loadCopyToClipboard(): Promise<(text: string) => Promise<void>> {
-  copyToClipboardPromise ??= import("@earendil-works/pi-coding-agent").then(
-    (mod) => mod.copyToClipboard,
-    (error: unknown) => {
-      copyToClipboardPromise = undefined;
-      throw error;
-    },
-  );
-  return copyToClipboardPromise;
-}
-
 export async function copyTextToClipboard(text: string): Promise<ClipboardCopyResult> {
   try {
-    const copyToClipboard = await loadCopyToClipboard();
+    const { copyToClipboard } = await import("@earendil-works/pi-coding-agent");
     await copyToClipboard(text);
     return { ok: true };
   } catch (error) {

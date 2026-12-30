@@ -34,7 +34,7 @@ function tempRoot(t: TestContext): string {
 }
 
 function run(command: string, args: string[], cwd: string): string {
-  const npmExecPath = process.env.npm_execpath;
+  const npmExecPath = process.env["npm_execpath"];
   let result;
   if (command === "npm" && npmExecPath !== undefined) {
     result = spawnSync(process.execPath, [npmExecPath, ...args], { cwd, encoding: "utf8" });
@@ -50,7 +50,7 @@ function run(command: string, args: string[], cwd: string): string {
 nodeTest("package manifest does not restrict installation by OS", () => {
   const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
   assert.ok(isRecord(manifest));
-  assert.equal(manifest.os, undefined);
+  assert.equal(manifest["os"], undefined);
 });
 
 function copySource(root: string): string {
@@ -89,19 +89,19 @@ async function loadPackageWithPolicy(
     noThemes: true,
     additionalExtensionPaths: [packageRoot],
   });
-  const previousPolicy = process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY;
+  const previousPolicy = process.env["PI_CODEX_GOAL_TOKEN_BUDGET_POLICY"];
   try {
     if (policy === undefined) {
-      delete process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY;
+      delete process.env["PI_CODEX_GOAL_TOKEN_BUDGET_POLICY"];
     } else {
-      process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY = policy;
+      process.env["PI_CODEX_GOAL_TOKEN_BUDGET_POLICY"] = policy;
     }
     await loader.reload();
   } finally {
     if (previousPolicy === undefined) {
-      delete process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY;
+      delete process.env["PI_CODEX_GOAL_TOKEN_BUDGET_POLICY"];
     } else {
-      process.env.PI_CODEX_GOAL_TOKEN_BUDGET_POLICY = previousPolicy;
+      process.env["PI_CODEX_GOAL_TOKEN_BUDGET_POLICY"] = previousPolicy;
     }
   }
   return { loader, cwd, agentDir, settingsManager };
@@ -304,7 +304,7 @@ async function checkPackage(root: string, packageRoot: string, policy?: string):
         .split("\n")
         .filter(Boolean)
         .map((line): unknown => JSON.parse(line))
-        .filter((entry) => isRecord(entry) && entry.customType === "pi-codex-goal");
+        .filter((entry) => isRecord(entry) && entry["customType"] === "pi-codex-goal");
     assert.deepEqual(
       goalEntries(afterReload),
       goalEntries(persisted),
@@ -404,12 +404,12 @@ nodeTest(
     const root = tempRoot(t);
     // npm 11 prints an array; npm 12 prints an object keyed by package name.
     const packed: unknown = JSON.parse(
-      run("npm", ["pack", "--json", "--pack-destination", root], process.cwd()),
+      run("npm", ["pack", "--json", "--ignore-scripts", "--pack-destination", root], process.cwd()),
     );
-    assert.ok(isRecord(packed));
-    const [pack] = Object.values(packed);
-    assert.ok(isRecord(pack) && typeof pack.filename === "string");
-    run("tar", ["-xzf", pack.filename], root);
+    assert.ok(Array.isArray(packed) || isRecord(packed));
+    const pack: unknown = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
+    assert.ok(isRecord(pack) && typeof pack["filename"] === "string");
+    run("tar", ["-xzf", pack["filename"]], root);
     const packageRoot = join(root, "package");
     assert.equal(existsSync(join(packageRoot, "src", "index.ts")), true);
     assert.equal(existsSync(join(packageRoot, "test")), false);

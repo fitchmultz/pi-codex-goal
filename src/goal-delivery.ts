@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { isRecord } from "./validation.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { compactContinuationPrompt, continuationPrompt } from "./prompts.ts";
 import { CUSTOM_ENTRY_TYPE, type ThreadGoal } from "./types.ts";
+import { isRecord } from "./validation.ts";
 
 export type GoalDeliveryKind = "continuation" | "command_start" | "command_resume";
 
@@ -34,9 +34,9 @@ function deliveryIdentity(
 ): details is GoalDeliveryIdentity & Record<string, unknown> {
   return (
     isRecord(details) &&
-    typeof details.goalId === "string" &&
-    typeof details.generation === "string" &&
-    typeof details.deliveryId === "string"
+    typeof details["goalId"] === "string" &&
+    typeof details["generation"] === "string" &&
+    typeof details["deliveryId"] === "string"
   );
 }
 
@@ -44,14 +44,13 @@ function isGoalDeliveryDetails(details: unknown): details is GoalDeliveryDetails
   if (!deliveryIdentity(details)) {
     return false;
   }
-  if (details.kind === "stale_continuation") {
-    return details.lifecycle === "cancelled";
+  const { kind, lifecycle } = details;
+  if (kind === "stale_continuation") {
+    return lifecycle === "cancelled";
   }
   return (
-    (details.kind === "continuation" ||
-      details.kind === "command_start" ||
-      details.kind === "command_resume") &&
-    (details.lifecycle === "queued" || details.lifecycle === "delivered")
+    (kind === "continuation" || kind === "command_start" || kind === "command_resume") &&
+    (lifecycle === "queued" || lifecycle === "delivered")
   );
 }
 

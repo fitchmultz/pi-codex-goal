@@ -1,1 +1,4 @@
 * text=auto eol=lf
+*.png binary
+package-lock.json linguist-generated=true
+docs/delivery-ownership-evidence.json linguist-generated=true

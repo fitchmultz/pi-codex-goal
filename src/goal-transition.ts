@@ -125,7 +125,7 @@ const CLEAR_BEFORE_PERSIST: GoalTransitionEffect[] = [
   { type: "clearBudgetWarning" },
 ];
 
-const RUNTIME_ACCOUNTING_STATUSES = new Set<GoalStatus>(["active", "budgetLimited"]);
+const RUNTIME_ACCOUNTING_STATUSES: ReadonlySet<GoalStatus> = new Set(["active", "budgetLimited"]);
 
 function transitionInvariantError(kind: string, detail: string): Error {
   return new Error(`Invalid ${kind} transition: ${detail}`);

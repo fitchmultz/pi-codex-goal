@@ -2,6 +2,7 @@ import { isContextOverflow, isRetryableAssistantError } from "@earendil-works/pi
 
 import { assistantMessageForOverflowCheck } from "./recovery-adapters.ts";
 import { terminalLine, terminalText } from "./terminal-text.ts";
+import { isRecord } from "./validation.ts";
 
 export const CONTEXT_OVERFLOW_SIGNATURE = "context_overflow";
 
@@ -39,8 +40,27 @@ export function createErrorRecoveryCounters(): ErrorRecoveryCounters {
   };
 }
 
-export function isErrorAssistantMessage(message: AssistantErrorMessage): boolean {
-  return message.role === "assistant" && message.stopReason === "error";
+function isAssistantErrorUsage(usage: unknown): boolean {
+  return (
+    isRecord(usage) &&
+    Number.isFinite(usage["input"]) &&
+    Number.isFinite(usage["output"]) &&
+    (usage["cacheRead"] === undefined || Number.isFinite(usage["cacheRead"])) &&
+    (usage["cacheWrite"] === undefined || Number.isFinite(usage["cacheWrite"]))
+  );
+}
+
+export function isErrorAssistantMessage(
+  message: unknown,
+): message is AssistantErrorMessage & { role: "assistant"; stopReason: "error" } {
+  return (
+    isRecord(message) &&
+    message["role"] === "assistant" &&
+    message["stopReason"] === "error" &&
+    (message["errorMessage"] === undefined || typeof message["errorMessage"] === "string") &&
+    (message["provider"] === undefined || typeof message["provider"] === "string") &&
+    (message["usage"] === undefined || isAssistantErrorUsage(message["usage"]))
+  );
 }
 
 export function isSuccessfulAssistantTurn(message: AssistantErrorMessage): boolean {

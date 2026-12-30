@@ -6,20 +6,22 @@
 
 Node.js 26.13.1+ (`>=26.13.1`) is tested and supported. The package's `engines.node` range (`>=24 <25 || >=26.13.1`) does not block installing on Node.js 24.x, which has no support guarantee and no Node 24 CI testing.
 
-Use the `npm` version in `packageManager`. The full `npm run check` gate also requires `python3` (3.15 per `.python-version`), `ruff`, `ty`, `shellcheck`, and `actionlint`.
+Use the `npm` version in `packageManager` and the `python3` version in [`.python-version`](../.python-version). The full gate uses `sh`, `node`, `shellcheck`, `actionlint`, `ruff`, and `ty`.
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 ```
 
-`npm run check` (also `check:compat` and `prepublishOnly`) runs independent checks and fails if any fail. CI splits the same checks across three lanes:
+`npm run check` (also `check:compat` and `prepublishOnly`) runs independent checks and fails if any fail. [package.json](../package.json) defines the commands, and [scripts/check.ts](../scripts/check.ts) groups them. CI splits them across three jobs:
 
-- `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `test:quality` (`test/quality/*.test.ts`), and `pack:check` once in the shared fleet `static` job.
+- `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `check:size`, `check:waivers`, `test:quality`, and `pack:check` (`npm pack --dry-run --ignore-scripts`) once in the shared fleet `static` job.
 - `npm run check:runtime` runs `typecheck` and `test` (`test/*.test.ts`) for each Pi host.
-- `npm run check:python` and `npm run check:workflows` run `policy:python` (Ruff and `unittest` discovery coverage), `ruff check .`, `ruff format --check .`, `typecheck:python` (single `ty check` with file coverage and concise diagnostics), `python3 -m unittest discover -s test -p 'test_*.py'`, and `lint:workflows` (`actionlint` with `shellcheck`) in `pi-compatibility.yml`'s `python-workflows` job using checksum-verified tool binaries.
+- `npm run check:python` and `npm run check:workflows` share the `python-workflows` job in [pi-compatibility.yml](../.github/workflows/pi-compatibility.yml), using checksum-verified tool binaries.
+  - `check:python` verifies Ruff, `ty`, and `unittest` coverage, lints and checks formatting with Ruff, checks types with `ty`, and runs `test:python` (`python3 -W error -m unittest discover -s test -p 'test_*.py'`).
+  - `check:workflows` runs `lint:workflows` to lint workflows with `actionlint` and ShellCheck, enforce full commit SHA and container digest pins subject to the first-party workflow waiver, and run standalone `shellcheck` on tracked shell scripts.
 
-The [policy CLI](../scripts/quality-policy.ts) compares Git source paths with the native lint and compiler file lists, checks effective options, verifies Python and workflow configuration coverage, and validates gate wiring. The [Oxlint plugin](../scripts/oxlint-suppressions-plugin.mjs) rejects inline disables, compiler escapes missed by native lint, and production imports from `test/`. See the [adoption record](quality-verification.md) for profiles and verification evidence.
+See [quality verification](quality-verification.md) for ownership and verification context, and the [standards record](../.fitchhub/standards-record.json) for pinned standards, waivers, and size overrides.
 
 Run tests with an empty HOME/agent profile and a short `TMPDIR` outside your home tree. Keep host-supplied runtime packages in both optional `*` `peerDependencies` and pinned `devDependencies`. When testing local checkout installs, install in only one Pi config scope at a time (see [AGENTS.md](../AGENTS.md)).
 

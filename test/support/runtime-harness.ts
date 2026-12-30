@@ -433,10 +433,13 @@ function parseProviderContextHandlerResult(result: unknown): ProviderContextHand
 
   assert.ok(isRecord(result), "Expected provider context handler result object.");
   const candidate = result;
-  assert.ok(Array.isArray(candidate.messages), "Expected provider context handler messages array.");
+  assert.ok(
+    Array.isArray(candidate["messages"]),
+    "Expected provider context handler messages array.",
+  );
 
   const messages: QueuedGoalContextCarrier[] = [];
-  for (const [index, message] of candidate.messages.entries()) {
+  for (const [index, message] of candidate["messages"].entries()) {
     assert.ok(
       isQueuedGoalContextCarrier(message),
       `Expected provider context message ${index} to include a numeric timestamp.`,
@@ -492,7 +495,7 @@ export async function emitMessageEnd(
       isRecord(result) && "message" in result,
       "Expected a message_end replacement result.",
     );
-    const replacement = result.message;
+    const replacement = result["message"];
     assert.ok(isRecord(replacement), "Expected a replacement message.");
     for (const key of Object.keys(message)) {
       Reflect.deleteProperty(message, key);

@@ -4,17 +4,15 @@ import type {
   TurnStartEvent,
 } from "@earendil-works/pi-coding-agent";
 
+import { shouldPauseStatusInspectionOnlyContinuation } from "./continuation-scheduler.ts";
 import {
   assistantTurnTokens,
   isAbortedAssistantMessage,
   isToolUseAssistantMessage,
 } from "./goal-accounting.ts";
-import { isAssistantContextOverflow, isErrorAssistantMessage } from "./recovery.ts";
-import {
-  getContextWindow,
-  runStaleQueuedWorkPlan,
-  shouldPauseStatusInspectionOnlyContinuation,
-} from "./goal-runtime-event-utils.ts";
+import { beginAssistantOverflowRecovery } from "./recovery-runtime.ts";
+import { isErrorAssistantMessage } from "./recovery.ts";
+import { runStaleQueuedWorkPlan } from "./stale-queued-work-effects.ts";
 import type {
   GoalRuntimeTurnHandlerContext,
   GoalRuntimeEventHandlers,
@@ -69,11 +67,7 @@ export function createTurnEventHandlers(
       if (isErrorAssistantMessage(event.message)) {
         return;
       }
-      if (isAssistantContextOverflow(event.message, getContextWindow(ctx))) {
-        stateController.beginOverflowRecovery(
-          ctx,
-          event.message.role !== "assistant" || event.message.stopReason !== "stop",
-        );
+      if (beginAssistantOverflowRecovery(event.message, ctx, stateController)) {
         return;
       }
       if (event.message.role === "assistant" && event.message.stopReason !== "length") {

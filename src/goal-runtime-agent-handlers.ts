@@ -4,15 +4,14 @@ import type {
   ExtensionHandler,
 } from "@earendil-works/pi-coding-agent";
 
-import { assistantTurnTokens, isAbortedAssistantMessage } from "./goal-accounting.ts";
-import { isErrorAssistantMessage, type AssistantErrorMessage } from "./recovery.ts";
 import {
-  handleAgentErrorMessage,
-  recordAssistantContextOverflow,
-  runStaleQueuedWorkPlan,
   shouldPauseStatusInspectionOnlyContinuation,
   STATUS_INSPECTION_ONLY_CONTINUATION_REASON,
-} from "./goal-runtime-event-utils.ts";
+} from "./continuation-scheduler.ts";
+import { assistantTurnTokens, isAbortedAssistantMessage } from "./goal-accounting.ts";
+import { handleAgentErrorMessage, recordAssistantContextOverflow } from "./recovery-runtime.ts";
+import { isErrorAssistantMessage } from "./recovery.ts";
+import { runStaleQueuedWorkPlan } from "./stale-queued-work-effects.ts";
 import type {
   GoalRuntimeAgentHandlerContext,
   GoalRuntimeEventHandlers,
@@ -56,18 +55,13 @@ export function createAgentEventHandlers(
         stateController.pauseForAbort(ctx);
         return;
       }
-      const errorMessages = event.messages.filter(isErrorAssistantMessage);
-      if (errorMessages.length > 0) {
-        const lastError = errorMessages.at(-1) as AssistantErrorMessage | undefined;
-        if (lastError) {
-          handleAgentErrorMessage(lastError, ctx, deps);
-        }
+      const lastError = event.messages.findLast((message) => isErrorAssistantMessage(message));
+      if (lastError) {
+        handleAgentErrorMessage(lastError, ctx, deps);
         return;
       }
 
-      const lastAssistant = [...event.messages]
-        .reverse()
-        .find((message) => message.role === "assistant");
+      const lastAssistant = event.messages.findLast((message) => message.role === "assistant");
       if (lastAssistant && recordAssistantContextOverflow(lastAssistant, ctx, deps)) {
         return;
       }

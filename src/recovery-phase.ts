@@ -4,7 +4,7 @@ export type RecoveryPhase =
   | { kind: "hostOverflowRecovering" }
   | { kind: "hostOverflowNeedsUserStart" };
 
-export const idleRecoveryPhase: RecoveryPhase = { kind: "idle" };
+export const idleRecoveryPhase = Object.freeze({ kind: "idle" } satisfies RecoveryPhase);
 
 function assertNever(value: never): never {
   throw new Error(`Unexpected recovery phase: ${JSON.stringify(value)}`);

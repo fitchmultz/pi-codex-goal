@@ -239,7 +239,7 @@ nodeTest(
         entry.type === "custom_message" &&
         entry.customType === CUSTOM_ENTRY_TYPE &&
         "details" in entry &&
-        (isRecord(entry.details) ? entry.details.kind : undefined) === "continuation"
+        (isRecord(entry.details) ? entry.details["kind"] : undefined) === "continuation"
       );
     });
     assert.equal(continuationMessages.length, 1);

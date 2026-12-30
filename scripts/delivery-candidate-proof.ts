@@ -1,9 +1,10 @@
 // Run the existing delivery-contract proofs against an extracted npm candidate and selected hosts.
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncOptions } from "node:child_process";
-import { isRecord } from "../src/validation.ts";
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, copyFileSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
+import { isRecord } from "../src/validation.ts";
+import { assertEqual, readJsonFile } from "./automation.ts";
 
 interface DeliveryProofOptions {
   source: string;
@@ -63,10 +64,19 @@ export function proveDelivery({
   mkdirSync(extracted);
   run("extract", "tar", ["-xzf", tarball, "-C", extracted]);
   const packed = join(extracted, "package");
-  const manifest: unknown = JSON.parse(readFileSync(join(packed, "package.json"), "utf8"));
-  assert.ok(isRecord(manifest));
-  assert.equal(manifest.name, "pi-codex-goal");
-  assert.equal(manifest.version, version);
+  const manifest = readJsonFile(join(packed, "package.json"));
+  assert.ok(
+    isRecord(manifest) && !Array.isArray(manifest),
+    "Packed package.json must be an object",
+  );
+  const manifestName = manifest["name"];
+  const manifestVersion = manifest["version"];
+  assert.ok(
+    typeof manifestName === "string" && typeof manifestVersion === "string",
+    "Packed package.json must specify string name and version",
+  );
+  assert.equal(manifestName, "pi-codex-goal");
+  assertEqual(manifestVersion, version);
   mkdirSync(join(packed, "scripts"), { recursive: true });
   for (const file of ["host-sdk.ts", "delivery-identity-proof.ts", "delivery-role-proof.ts"]) {
     copyFileSync(join(source, "scripts", file), join(packed, "scripts", file));

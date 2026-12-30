@@ -2,19 +2,14 @@ import {
   createInitialStaleQueuedWorkState,
   lifecycleKindFromState,
   reduceStaleQueuedWork,
-  type AgentEndMessage,
-  type StaleQueuedWorkEvent,
-  type StaleQueuedWorkLifecycleKind,
-  type StaleQueuedWorkPlan,
-  type StaleQueuedWorkState,
 } from "./stale-queued-work-reducer.ts";
-
-export type {
+import type {
   AgentEndMessage,
-  StaleQueuedWorkEffect,
+  StaleQueuedWorkEvent,
   StaleQueuedWorkLifecycleKind,
   StaleQueuedWorkPlan,
-} from "./stale-queued-work-reducer.ts";
+  StaleQueuedWorkState,
+} from "./stale-queued-work-types.ts";
 
 export interface StaleQueuedWorkGuard {
   lifecycleKind: () => StaleQueuedWorkLifecycleKind;

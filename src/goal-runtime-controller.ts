@@ -5,10 +5,8 @@ import { createContinuationScheduler, type ScheduleGoalTimer } from "./continuat
 import { assistantTurnTokensForToolCall, createGoalAccounting } from "./goal-accounting.ts";
 import { createGoalDeliveries, type GoalDeliveryKind } from "./goal-delivery.ts";
 import { createGoalPersistence } from "./goal-persistence.ts";
-import {
-  createGoalRuntimeEventHandlers,
-  type GoalRuntimeEventHandlers,
-} from "./goal-runtime-event-handlers.ts";
+import type { GoalRuntimeEventHandlers } from "./goal-runtime-event-handler-types.ts";
+import { createGoalRuntimeEventHandlers } from "./goal-runtime-event-handlers.ts";
 import { registerGoalRuntimeEvents } from "./goal-runtime-events.ts";
 import { createGoalRuntimeState } from "./goal-runtime-state.ts";
 import { createGoalRuntimeStatus, type StatusContext } from "./goal-runtime-status.ts";

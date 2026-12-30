@@ -65,6 +65,19 @@ function filterTyStderr(stderr: string): string {
     .trim();
 }
 
+function parseDiscoveredUnittestFiles(stdout: string): unknown {
+  try {
+    return JSON.parse(stdout);
+  } catch (error: unknown) {
+    if (error instanceof SyntaxError) {
+      throw new SyntaxError(`Failed to parse unittest discovery JSON output: ${error.message}`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
 function checkPythonPolicy(root: string): void {
   const pythonSources = listPythonSources(root);
 
@@ -80,8 +93,8 @@ function checkPythonPolicy(root: string): void {
   }
 
   const pythonTests = pythonSources.filter((file) => /^test\/(?:.+\/)?test_[^/]+\.py$/.test(file));
-  const discoveredRaw: unknown = JSON.parse(
-    runCapture(root, "python3", ["-c", UNITTEST_DISCOVERY]).stdout,
+  const discoveredRaw = parseDiscoveredUnittestFiles(
+    runCapture(root, "python3", ["-W", "error", "-c", UNITTEST_DISCOVERY]).stdout,
   );
   assert.ok(
     Array.isArray(discoveredRaw) &&
@@ -119,12 +132,16 @@ function reportTyFailure(
   }
 }
 
-function collectTyCoveredFiles(stdout: string, stderr: string): Set<string> {
+function collectTyCoveredFiles(root: string, stdout: string, stderr: string): Set<string> {
   const covered = new Set<string>();
   for (const line of `${stdout}\n${stderr}`.split(/\r?\n/)) {
     const match = /Checking file '([^']+)'/.exec(line);
-    if (match?.[1] !== undefined && existsSync(match[1])) {
-      covered.add(realpathSync(match[1]));
+    const matchedPath = match?.[1];
+    if (matchedPath !== undefined) {
+      const candidate = resolve(root, matchedPath);
+      if (existsSync(candidate)) {
+        covered.add(realpathSync(candidate));
+      }
     }
   }
   return covered;
@@ -147,7 +164,7 @@ function checkPythonTypes(root: string): void {
     return;
   }
 
-  const tyCovered = collectTyCoveredFiles(result.stdout, result.stderr);
+  const tyCovered = collectTyCoveredFiles(root, result.stdout, result.stderr);
   for (const file of pythonSources) {
     assert.ok(tyCovered.has(realpathSync(join(root, file))), `Unowned ty source: ${file}`);
   }
@@ -159,6 +176,9 @@ function checkPythonTypes(root: string): void {
 }
 
 if (import.meta.main) {
+  if (process.argv.length > 3) {
+    throw new Error(`Unexpected arguments to python-policy: ${process.argv.slice(3).join(" ")}`);
+  }
   const mode = process.argv[2];
   if (mode === undefined) {
     checkPythonPolicy(ROOT);

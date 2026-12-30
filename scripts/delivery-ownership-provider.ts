@@ -4,8 +4,8 @@ import { fauxProvider, fauxAssistantMessage, fauxToolCall } from "@earendil-work
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 export default function (pi: ExtensionAPI): void {
-  const trace = process.env.GOAL_PROOF_TRACE;
-  if (trace === undefined || trace.length === 0) {
+  const trace = process.env["GOAL_PROOF_TRACE"];
+  if (trace === undefined || trace.trim().length === 0) {
     throw new Error("Set GOAL_PROOF_TRACE for the isolated delivery probe");
   }
   const note = (event: unknown) => appendFileSync(trace, JSON.stringify(event) + "\n");

@@ -18,6 +18,21 @@ export type ScheduleGoalTimer = (
   run: () => void,
 ) => ReturnType<typeof setTimeout>;
 
+export const STATUS_INSPECTION_ONLY_CONTINUATION_REASON =
+  "continuation only re-inspected goal status with no actionable progress";
+
+/** A hidden continuation that only inspects goal status has made no progress. */
+export function shouldPauseStatusInspectionOnlyContinuation(
+  fromContinuation: boolean,
+  toolNames: readonly string[],
+): boolean {
+  return (
+    fromContinuation &&
+    toolNames.length > 0 &&
+    toolNames.every((name) => name === "get_goal" || name.endsWith("__get_goal"))
+  );
+}
+
 interface ContinuationSchedulerDeps {
   scheduleTimer: ScheduleGoalTimer;
   deliveries: Pick<GoalDeliveries, "send">;

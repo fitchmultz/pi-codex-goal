@@ -5,12 +5,65 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { isRecord } from "../src/validation.ts";
 import {
+  assertEqual,
+  assertSafeFilename,
   candidateSource,
   loadAutomation,
   requiredOption,
   verifyCandidateHosts,
 } from "./automation.ts";
 import { proveDelivery } from "./delivery-candidate-proof.ts";
+
+interface ReleaseManifest {
+  name: string;
+  repository: string;
+  source: string;
+  releaseSource: string;
+  version: string;
+  filename: string;
+  sha256: string;
+  hosts: Record<string, unknown>;
+  officialVersion: string;
+  forkRef: string;
+}
+
+function requiredStringField(record: Record<string, unknown>, key: string, label: string): string {
+  const value = record[key];
+  assert.ok(typeof value === "string", `${label} lacks ${key}`);
+  return value;
+}
+
+function parseReleaseManifest(raw: unknown): ReleaseManifest {
+  assert.ok(isRecord(raw) && !Array.isArray(raw), "release.json must be an object");
+  const hosts = raw["hosts"];
+  assert.ok(isRecord(hosts) && !Array.isArray(hosts), "release.json lacks hosts");
+  const officialReceipt = hosts["official"];
+  const forkReceipt = hosts["fork"];
+  assert.ok(
+    isRecord(officialReceipt) &&
+      !Array.isArray(officialReceipt) &&
+      isRecord(forkReceipt) &&
+      !Array.isArray(forkReceipt),
+    "release.json lacks host receipts",
+  );
+  const forkProvenance = forkReceipt["provenance"];
+  assert.ok(
+    isRecord(forkProvenance) && !Array.isArray(forkProvenance),
+    "Fork receipt lacks provenance",
+  );
+  return {
+    name: requiredStringField(raw, "name", "release.json"),
+    repository: requiredStringField(raw, "repository", "release.json"),
+    source: requiredStringField(raw, "source", "release.json"),
+    releaseSource: requiredStringField(raw, "releaseSource", "release.json"),
+    version: requiredStringField(raw, "version", "release.json"),
+    filename: assertSafeFilename(raw["filename"], "release.json"),
+    sha256: requiredStringField(raw, "sha256", "release.json"),
+    hosts,
+    officialVersion: requiredStringField(officialReceipt, "version", "Official receipt"),
+    forkRef: requiredStringField(forkProvenance, "ref", "Fork provenance"),
+  };
+}
 
 const { values: parsed } = parseArgs({
   options: {
@@ -43,25 +96,20 @@ const output = resolve(values.output);
 const { isolatedEnvironment, readJson, sha256, prepareHost } = await loadAutomation(
   values.automation,
 );
-const release = readJson(join(artifact, "release.json"));
-assert.ok(isRecord(release) && isRecord(release.hosts));
-assert.ok(typeof release.version === "string" && typeof release.filename === "string");
-assert.equal(release.repository, values.repository, "Candidate repository differs from the caller");
+const release = parseReleaseManifest(readJson(join(artifact, "release.json")));
+assertEqual(release.repository, values.repository, "Candidate repository differs from the caller");
 assert.equal(release.name, "pi-codex-goal");
-assert.equal(release.source, values["source-ref"], "Candidate source differs from the plan");
-assert.equal(
+assertEqual(release.source, values["source-ref"], "Candidate source differs from the plan");
+assertEqual(
   release.releaseSource,
   values["release-source"],
   "Candidate queue source differs from the plan",
 );
 const source = candidateSource(release.source);
-const officialReceipt = release.hosts.official;
-const forkReceipt = release.hosts.fork;
-assert.ok(isRecord(officialReceipt) && isRecord(forkReceipt) && isRecord(forkReceipt.provenance));
-assert.equal(officialReceipt.version, values["official-version"]);
-assert.equal(forkReceipt.provenance.ref, values["fork-ref"]);
+assertEqual(release.officialVersion, values["official-version"]);
+assertEqual(release.forkRef, values["fork-ref"]);
 const tarball = join(artifact, release.filename);
-assert.equal(sha256(tarball), release.sha256, "Candidate tarball differs from its receipt");
+assertEqual(sha256(tarball), release.sha256, "Candidate tarball differs from its receipt");
 mkdirSync(output, { recursive: true });
 const env = isolatedEnvironment(join(output, "isolation"));
 const hostRoot = join(output, "hosts");

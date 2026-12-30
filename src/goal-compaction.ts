@@ -13,19 +13,15 @@ type GoalCompactionInput = {
 export const GOAL_COMPACTION_INPUT_EVENT = "pi-codex-goal:compaction-input";
 
 function isGoalControlMessage(message: unknown): boolean {
-  if (
-    !isRecord(message) ||
-    message.role !== "custom" ||
-    message.customType !== CUSTOM_ENTRY_TYPE ||
-    !isRecord(message.details)
-  ) {
+  if (!isRecord(message)) {
     return false;
   }
-  const { details } = message;
-  return (
-    typeof details.goalId === "string" &&
-    (details.kind === "continuation" || details.kind === "stale_continuation")
-  );
+  const { role, customType, details } = message;
+  if (role !== "custom" || customType !== CUSTOM_ENTRY_TYPE || !isRecord(details)) {
+    return false;
+  }
+  const { goalId, kind } = details;
+  return typeof goalId === "string" && (kind === "continuation" || kind === "stale_continuation");
 }
 
 /** Filter only summarization copies; retain objectives, work, cuts, and file tracking. */
@@ -41,8 +37,8 @@ export function filterGoalCompactionInput(preparation: GoalCompactionInput): voi
 function isGoalCompactionInput(input: unknown): input is GoalCompactionInput {
   return (
     isRecord(input) &&
-    Array.isArray(input.messagesToSummarize) &&
-    Array.isArray(input.turnPrefixMessages)
+    Array.isArray(input["messagesToSummarize"]) &&
+    Array.isArray(input["turnPrefixMessages"])
   );
 }
 

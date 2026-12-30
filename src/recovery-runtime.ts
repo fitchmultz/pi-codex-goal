@@ -1,5 +1,14 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+
+import type { GoalStateController } from "./goal-state-controller.ts";
 import type { GoalRecoveryMachineState, RecoveryAction } from "./recovery-machine.ts";
-import { isProviderLimitError, type AssistantErrorMessage } from "./recovery.ts";
+import {
+  isAssistantContextOverflow,
+  isContextOverflowError,
+  isErrorAssistantMessage,
+  isProviderLimitError,
+  type AssistantErrorMessage,
+} from "./recovery.ts";
 import type { ThreadGoal } from "./types.ts";
 
 interface RecoveryRuntimeDeps<TContext> {
@@ -22,6 +31,58 @@ interface GoalRecoveryRuntime<TContext> {
     ctx: TContext,
     options?: { continueGoal?: boolean },
   ) => void;
+}
+
+interface GoalRuntimeOverflowRecoveryContext {
+  stateController: Pick<GoalStateController, "beginOverflowRecovery">;
+  recoveryRuntime: Pick<
+    GoalRecoveryRuntime<ExtensionContext>,
+    "handlePersistentAssistantError" | "handleSilentContextOverflow"
+  >;
+}
+
+export function beginAssistantOverflowRecovery(
+  message: AssistantErrorMessage,
+  ctx: ExtensionContext,
+  stateController: GoalRuntimeOverflowRecoveryContext["stateController"],
+  isOverflow = isAssistantContextOverflow(message, ctx.model?.contextWindow ?? 0),
+): boolean {
+  if (!isOverflow) {
+    return false;
+  }
+  stateController.beginOverflowRecovery(ctx, message.stopReason !== "stop");
+  return true;
+}
+
+export function recordAssistantContextOverflow(
+  message: AssistantErrorMessage,
+  ctx: ExtensionContext,
+  context: GoalRuntimeOverflowRecoveryContext,
+  isOverflow?: boolean,
+): boolean {
+  if (!beginAssistantOverflowRecovery(message, ctx, context.stateController, isOverflow)) {
+    return false;
+  }
+  if (isErrorAssistantMessage(message)) {
+    context.recoveryRuntime.handlePersistentAssistantError(message, ctx);
+  } else {
+    context.recoveryRuntime.handleSilentContextOverflow(ctx);
+  }
+  return true;
+}
+
+export function handleAgentErrorMessage(
+  message: AssistantErrorMessage,
+  ctx: ExtensionContext,
+  context: GoalRuntimeOverflowRecoveryContext,
+  isOverflow?: boolean,
+): void {
+  if (recordAssistantContextOverflow(message, ctx, context, isOverflow)) {
+    return;
+  }
+  if (!isContextOverflowError(message.errorMessage, message.provider)) {
+    context.recoveryRuntime.handlePersistentAssistantError(message, ctx);
+  }
 }
 
 export function createGoalRecoveryRuntime<TContext>(

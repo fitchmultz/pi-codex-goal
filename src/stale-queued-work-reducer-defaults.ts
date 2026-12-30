@@ -3,7 +3,7 @@ import type { StaleQueuedWorkEvent } from "./stale-queued-work-types.ts";
 export type EventDefaultAction = "emptyPlan" | "noPlan" | "handled";
 export type LifecycleEventDefaults = Record<StaleQueuedWorkEvent["type"], EventDefaultAction>;
 
-export const IDLE_EVENT_DEFAULTS = {
+export const IDLE_EVENT_DEFAULTS = Object.freeze({
   runnableWorkStarted: "handled",
   staleWorkStarted: "handled",
   contextAbort: "noPlan",
@@ -16,9 +16,9 @@ export const IDLE_EVENT_DEFAULTS = {
   turnEnd: "emptyPlan",
   agentEnd: "emptyPlan",
   sessionShutdown: "emptyPlan",
-} as const satisfies LifecycleEventDefaults;
+} satisfies LifecycleEventDefaults);
 
-export const OBSERVING_TURN_EVENT_DEFAULTS = {
+export const OBSERVING_TURN_EVENT_DEFAULTS = Object.freeze({
   runnableWorkStarted: "handled",
   staleWorkStarted: "handled",
   contextAbort: "handled",
@@ -31,9 +31,9 @@ export const OBSERVING_TURN_EVENT_DEFAULTS = {
   turnEnd: "handled",
   agentEnd: "handled",
   sessionShutdown: "handled",
-} as const satisfies LifecycleEventDefaults;
+} satisfies LifecycleEventDefaults);
 
-export const ABORTING_TURN_EVENT_DEFAULTS = {
+export const ABORTING_TURN_EVENT_DEFAULTS = Object.freeze({
   runnableWorkStarted: "emptyPlan",
   staleWorkStarted: "emptyPlan",
   contextAbort: "handled",
@@ -46,9 +46,9 @@ export const ABORTING_TURN_EVENT_DEFAULTS = {
   turnEnd: "handled",
   agentEnd: "handled",
   sessionShutdown: "handled",
-} as const satisfies LifecycleEventDefaults;
+} satisfies LifecycleEventDefaults);
 
-export const AWAITING_TERMINAL_CLEANUP_EVENT_DEFAULTS = {
+export const AWAITING_TERMINAL_CLEANUP_EVENT_DEFAULTS = Object.freeze({
   runnableWorkStarted: "handled",
   staleWorkStarted: "handled",
   contextAbort: "noPlan",
@@ -61,4 +61,4 @@ export const AWAITING_TERMINAL_CLEANUP_EVENT_DEFAULTS = {
   turnEnd: "handled",
   agentEnd: "handled",
   sessionShutdown: "handled",
-} as const satisfies LifecycleEventDefaults;
+} satisfies LifecycleEventDefaults);

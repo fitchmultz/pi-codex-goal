@@ -1,13 +1,16 @@
 import { posix, relative, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..");
-const SELF_TARGETS = new Set([
-  "repo-policy/no-disables",
-  "repo-policy/no-test-imports",
-  "repo-policy",
-  "repo-policy/*",
-  "*",
-]);
+/** @type {ReadonlySet<string>} */
+const SELF_TARGETS = Object.freeze(
+  new Set([
+    "repo-policy/no-disables",
+    "repo-policy/no-test-imports",
+    "repo-policy",
+    "repo-policy/*",
+    "*",
+  ]),
+);
 const JS_FILE = /\.[cm]?jsx?$/i;
 const NO_CHECK = /(?:^|[\r\n])[\s/*]*@ts-nocheck/i;
 const JS_LINE_ESCAPE = /(?:^|[\r\n])[\s/*]*@ts-(?:ignore|expect-error)/;

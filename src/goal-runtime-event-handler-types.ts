@@ -22,9 +22,10 @@ import type {
 
 import type { GoalDeliveries } from "./goal-delivery.ts";
 import type { GoalRuntimeState } from "./goal-runtime-state.ts";
-import type { StatusContext } from "./goal-runtime-status.ts";
+import type { GoalRuntimeStatus, StatusContext } from "./goal-runtime-status.ts";
 import type { GoalStateController } from "./goal-state-controller.ts";
 import type { AssistantErrorMessage } from "./recovery.ts";
+import type { StaleQueuedWorkEffectContext } from "./stale-queued-work-effects.ts";
 import type { GoalEntrySource, GoalResult } from "./types.ts";
 
 export type { MessageEndEventResult };
@@ -51,12 +52,7 @@ export interface GoalRuntimeEventHandlers {
   onSessionShutdown: ExtensionHandler<SessionShutdownEvent>;
 }
 
-export interface GoalRuntimeStatusPort {
-  refreshUi: (ctx: ExtensionContext) => void;
-  stopStatusRefresh: () => void;
-}
-
-export interface ProviderLimitAutoResumePort {
+interface ProviderLimitAutoResumePort {
   clear: () => void;
 }
 
@@ -103,14 +99,9 @@ export interface RecoveryRuntimePort {
   onUserInput: () => void;
 }
 
-export interface StaleQueuedWorkEffectContext {
-  status: GoalRuntimeStatusPort;
-  clearActiveAccounting: () => void;
-  providerLimitAutoResume: ProviderLimitAutoResumePort;
-}
-
 export interface GoalRuntimeInputContextHandlerContext extends StaleQueuedWorkEffectContext {
   deliveries: GoalDeliveries;
+  providerLimitAutoResume: ProviderLimitAutoResumePort;
   runtimeState: Pick<
     GoalRuntimeState,
     "agentRunFromContinuation" | "currentTurnIndex" | "staleQueuedWorkGuard"
@@ -175,6 +166,8 @@ export interface GoalRuntimeAgentHandlerContext extends StaleQueuedWorkEffectCon
 
 export interface GoalRuntimeSessionHandlerContext extends StaleQueuedWorkEffectContext {
   deliveries: GoalDeliveries;
+  providerLimitAutoResume: ProviderLimitAutoResumePort;
+  status: GoalRuntimeStatus;
   runtimeState: Pick<
     GoalRuntimeState,
     "agentRunSequence" | "currentTurnIndex" | "recoveryState" | "staleQueuedWorkGuard"
@@ -207,14 +200,6 @@ export interface GoalRuntimeSessionHandlerContext extends StaleQueuedWorkEffectC
   ) => GoalResult;
 }
 
-export interface GoalRuntimeOverflowRecoveryContext {
-  stateController: Pick<GoalStateController, "beginOverflowRecovery">;
-  recoveryRuntime: Pick<
-    RecoveryRuntimePort,
-    "handlePersistentAssistantError" | "handleSilentContextOverflow"
-  >;
-}
-
 export interface GoalRuntimeEventContext {
   deliveries: GoalDeliveries;
   runtimeState: GoalRuntimeState;
@@ -222,7 +207,7 @@ export interface GoalRuntimeEventContext {
   continuation: GoalRuntimeContinuationPort;
   goalAccounting: GoalAccountingPort;
   recoveryRuntime: RecoveryRuntimePort;
-  status: GoalRuntimeStatusPort;
+  status: GoalRuntimeStatus;
   providerLimitAutoResume: ProviderLimitAutoResumePort;
   clearActiveAccounting: () => void;
   resetErrorRecovery: () => void;

@@ -15,6 +15,8 @@ const OXLINT = join(ROOT, "node_modules/oxlint/bin/oxlint");
 const COMMANDS = {
   check: "node scripts/check.ts",
   "check:static": "node scripts/check.ts static",
+  "check:size": "sh tools/check-size.sh",
+  "check:waivers": "node tools/check-waivers.mjs --probe",
   "check:runtime": "node scripts/check.ts runtime",
   "check:python": "node scripts/check.ts python",
   "check:workflows": "node scripts/check.ts workflows",
@@ -32,9 +34,9 @@ const COMMANDS = {
   "policy:check": "node scripts/quality-policy.ts",
   "policy:python": "node scripts/python-policy.ts",
   test: "node --test test/*.test.ts",
-  "test:python": "python3 -m unittest discover -s test -p 'test_*.py'",
+  "test:python": "python3 -W error -m unittest discover -s test -p 'test_*.py'",
   "test:quality": "node --test test/quality/*.test.ts",
-  "pack:check": "npm pack --dry-run",
+  "pack:check": "npm pack --dry-run --ignore-scripts",
   "check:compat": "npm run check",
   prepublishOnly: "npm run check",
 };
@@ -47,8 +49,14 @@ const REQUIRED_COMPILER_OPTIONS: Record<string, boolean> = {
   noFallthroughCasesInSwitch: true,
   noImplicitOverride: true,
   noUncheckedIndexedAccess: true,
+  noPropertyAccessFromIndexSignature: true,
   exactOptionalPropertyTypes: true,
   noUncheckedSideEffectImports: true,
+  allowUnusedLabels: false,
+  allowUnreachableCode: false,
+  verbatimModuleSyntax: true,
+  erasableSyntaxOnly: true,
+  isolatedDeclarations: false,
   forceConsistentCasingInFileNames: true,
   noCheck: false,
   allowJs: true,
@@ -64,31 +72,50 @@ function command(root: string, executable: string, args: string[]): string {
   return result.stdout;
 }
 
-function record(text: string): Record<string, unknown> {
-  const value: unknown = JSON.parse(text);
-  assert.ok(isRecord(value) && !Array.isArray(value), "Expected a JSON object");
+function record(text: string, source: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(`${source}: invalid JSON: ${error.message}`, { cause: error });
+    }
+    throw error;
+  }
+  assert.ok(isRecord(value), `${source}: expected a JSON object`);
   return value;
 }
 
 function checkConfiguration(root: string, inventory: string[]): void {
-  const lint = record(command(root, process.execPath, [OXLINT, "--print-config"]));
-  assert.ok(isRecord(lint.options));
-  assert.equal(lint.options.typeAware, true, "Oxlint must enable typeAware");
-  assert.equal(lint.options.denyWarnings, true, "Oxlint must deny warnings");
-  assert.equal(lint.options.reportUnusedDisableDirectives, "deny");
-  assert.equal(lint.options.respectEslintDisableDirectives, false);
+  for (const file of [
+    ".fitchhub/standards-record.json",
+    "tools/check-size.sh",
+    "tools/check-waivers.mjs",
+  ]) {
+    assert.ok(inventory.includes(file), `Missing maintained quality gate file: ${file}`);
+  }
+  const lint = record(command(root, process.execPath, [OXLINT, "--print-config"]), "Oxlint config");
+  const lintOptions = lint["options"];
+  assert.ok(isRecord(lintOptions));
+  assert.equal(lintOptions["typeAware"], true, "Oxlint must enable typeAware");
+  assert.equal(lintOptions["denyWarnings"], true, "Oxlint must deny warnings");
+  assert.equal(lintOptions["reportUnusedDisableDirectives"], "deny");
+  assert.equal(lintOptions["respectEslintDisableDirectives"], false);
   assert.ok(!existsSync(join(root, "oxlint-suppressions.json")), "Remove bulk lint suppressions");
-  record(readFileSync(join(root, ".oxfmtrc.json"), "utf8"));
+  record(readFileSync(join(root, ".oxfmtrc.json"), "utf8"), ".oxfmtrc.json");
   assert.ok(!existsSync(join(root, ".oxfmtignore")), "Migrate .oxfmtignore to ignorePatterns");
-  const manifest = record(readFileSync(join(root, "package.json"), "utf8"));
-  assert.ok(isRecord(manifest.scripts));
+  const manifest = record(readFileSync(join(root, "package.json"), "utf8"), "package.json");
+  const scripts = manifest["scripts"];
+  assert.ok(isRecord(scripts));
   for (const [name, expected] of Object.entries(COMMANDS)) {
-    assert.equal(manifest.scripts[name], expected, `Required command changed: ${name}`);
+    assert.equal(scripts[name], expected, `Required command changed: ${name}`);
   }
   assert.deepEqual(STATIC_CHECKS, [
     "format:check",
     "lint",
     "policy:check",
+    "check:size",
+    "check:waivers",
     "test:quality",
     "pack:check",
   ]);
@@ -144,10 +171,14 @@ function checkPythonAndWorkflows(
 
 function checkCompiler(root: string, sources: string[]): void {
   const tsc = join(root, "node_modules/typescript/bin/tsc");
-  const config = record(command(root, process.execPath, [tsc, "--showConfig"]));
-  assert.ok(isRecord(config.compilerOptions));
+  const config = record(
+    command(root, process.execPath, [tsc, "--showConfig"]),
+    "TypeScript config",
+  );
+  const compilerOptions = config["compilerOptions"];
+  assert.ok(isRecord(compilerOptions));
   for (const [name, value] of Object.entries(REQUIRED_COMPILER_OPTIONS)) {
-    assert.equal(config.compilerOptions[name], value, `Compiler requirement: ${name}`);
+    assert.equal(compilerOptions[name], value, `Compiler requirement: ${name}`);
   }
   for (const name of [
     "noImplicitAny",
@@ -160,11 +191,7 @@ function checkCompiler(root: string, sources: string[]): void {
     "alwaysStrict",
     "useUnknownInCatchVariables",
   ]) {
-    assert.notEqual(
-      config.compilerOptions[name],
-      false,
-      `Compiler strict-family relaxation: ${name}`,
-    );
+    assert.notEqual(compilerOptions[name], false, `Compiler strict-family relaxation: ${name}`);
   }
   const files = new Set(
     command(root, process.execPath, [tsc, "--listFilesOnly"])
@@ -199,7 +226,7 @@ function checkCoverage(root: string, inventory: string[]): string[] {
       );
     } else if (file.startsWith("test/")) {
       assert.ok(
-        file.startsWith("test/support/") || /\.(?:test|spec)-d\.[cm]?ts$/.test(file),
+        file.startsWith("test/support/") || /\.(?:test|spec)-d\.[cm]?tsx?$/.test(file),
         `Unmapped test support: ${file}`,
       );
     }
@@ -239,5 +266,8 @@ function checkPolicy(root: string): void {
 }
 
 if (import.meta.main) {
+  if (process.argv.length > 2) {
+    throw new Error(`Unexpected arguments: ${process.argv.slice(2).join(" ")}`);
+  }
   checkPolicy(ROOT);
 }
