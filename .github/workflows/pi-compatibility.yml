@@ -66,6 +66,8 @@ jobs:
           node-version: "26.15.1"
           check-latest: true
           package-manager-cache: false
+      - name: Install Node devDependencies for workflow lint
+        run: npm ci --ignore-scripts
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version

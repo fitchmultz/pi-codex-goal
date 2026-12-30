@@ -411,8 +411,11 @@ class ProbeSession:
                 self._close_fd()
                 self._write_final_evidence(exit_code)
         finally:
-            self._restore_signal_handlers(saved_teardown_handlers)
-            signal.pthread_sigmask(signal.SIG_SETMASK, restore_mask)
+            try:
+                # Unblock pending teardown signals while they are still ignored.
+                signal.pthread_sigmask(signal.SIG_SETMASK, restore_mask)
+            finally:
+                self._restore_signal_handlers(saved_teardown_handlers)
         return exit_code
 
 

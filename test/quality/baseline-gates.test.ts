@@ -183,6 +183,48 @@ nodeTest(
   },
 );
 
+nodeTest("workflow pin verification checks uses in flow-style step maps and sequences", () => {
+  const blockSteps = "jobs:\n  test:\n    steps:\n";
+  assert.deepEqual(
+    verifyWorkflowPins(workflowPath, `${blockSteps}      - { uses: actions/checkout@v4 }\n`),
+    [
+      `${workflowPath}:4: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
+    ],
+  );
+  assert.deepEqual(
+    verifyWorkflowPins(
+      workflowPath,
+      "jobs:\n  test:\n    steps: [{ uses: actions/checkout@v4 }]\n",
+    ),
+    [
+      `${workflowPath}:3: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
+    ],
+  );
+  assert.deepEqual(
+    verifyWorkflowPins(
+      workflowPath,
+      `${blockSteps}      - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 }\n`,
+    ),
+    [],
+  );
+});
+
+nodeTest("workflow pin verification resolves aliases and rejects malformed YAML", () => {
+  const source = [
+    'env: { CHECKOUT: &checkout "actions/checkout@v4" }',
+    "jobs:",
+    "  test:",
+    "    steps: [{ uses: *checkout }]",
+  ].join("\n");
+  assert.deepEqual(verifyWorkflowPins(workflowPath, source), [
+    `${workflowPath}:4: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
+  ]);
+
+  const errors = verifyWorkflowPins(workflowPath, "jobs: { test: { steps: [");
+  assert.ok(errors.length > 0);
+  assert.match(errors[0] ?? "", /:1: invalid workflow YAML:/);
+});
+
 nodeTest(
   "workflow pin verification enforces .yml-only @main, flow mappings, block scalars, and image depth",
   () => {
@@ -219,14 +261,14 @@ nodeTest(
       "jobs:\n  test:\n    steps:\n      - uses: >-\n          actions/checkout@v4\n",
     );
     assert.equal(foldedUsesErrors.length, 1, foldedUsesErrors.join("\n"));
-    assert.match(foldedUsesErrors[0] ?? "", /external uses ">-"/);
+    assert.match(foldedUsesErrors[0] ?? "", /external uses "actions\/checkout@v4"/);
 
     const bareUsesErrors = verifyWorkflowPins(
       workflowPath,
       "jobs:\n  test:\n    steps:\n      - uses:\n          actions/checkout@v4\n",
     );
     assert.equal(bareUsesErrors.length, 1, bareUsesErrors.join("\n"));
-    assert.match(bareUsesErrors[0] ?? "", /external uses ""/);
+    assert.match(bareUsesErrors[0] ?? "", /external uses "actions\/checkout@v4"/);
 
     // Digit-first block scalar indicators, colon-bearing keys, and multiline quoted strings are skipped.
     const allowedScalars = [
@@ -277,10 +319,18 @@ nodeTest(
   () => {
     const nested = "jobs:\n  test:\n    concurrency:\n      queue: max\n";
     assert.equal(findTopLevelConcurrencyQueueMaxLine(`concurrency:\n  queue: max\n${nested}`), 2);
+    assert.equal(
+      findTopLevelConcurrencyQueueMaxLine(`${nested}concurrency: { queue: "max" }\n`),
+      5,
+    );
     assert.throws(() => findTopLevelConcurrencyQueueMaxLine(nested), /found 0/);
     assert.throws(
       () => findTopLevelConcurrencyQueueMaxLine("concurrency:\n  queue: max\n  queue: max\n"),
       /found 2/,
+    );
+    assert.throws(
+      () => findTopLevelConcurrencyQueueMaxLine("concurrency:\n  queue: false\n"),
+      /:2: top-level concurrency\.queue must be set to max/,
     );
   },
 );
