@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposable } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Value } from "typebox/value";
-import { after, mock } from "node:test";
+import { getTestContext } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   createEventBus,
@@ -14,26 +17,27 @@ import {
   type ExtensionAPI,
   type EventBusController,
   type ExtensionCommandContext,
-  type ExtensionContext,
   type ExtensionToolContext,
+  type ModelRegistry,
+  type SessionBeforeCompactEvent,
   type SessionCompactEvent,
   type SessionMessageEntry,
+  type SessionShutdownEvent,
 } from "@earendil-works/pi-coding-agent";
 
 import goalExtension from "../../src/index.ts";
-import { CONTINUATION_RETRY_MS, PROVIDER_LIMIT_AUTO_RESUME_MS } from "../../src/runtime-config.ts";
 import { reconstructGoal } from "../../src/state.ts";
 import { isQueuedGoalContextCarrier, type QueuedGoalContextCarrier } from "./context-messages.ts";
 import { isRecord } from "../../src/validation.ts";
 import { CUSTOM_ENTRY_TYPE, goalCustomEntrySchema } from "../../src/types.ts";
-import { testModel, testModelRegistry, testUi } from "./sdk-fixture.ts";
+import { createTestModelRegistry, testModel, testUi } from "./sdk-fixture.ts";
 
 export function userBeforeAgentStartEvent(
   prompt: string,
   systemPrompt = "",
 ): BeforeAgentStartEvent & { messageType: "user" } {
   const systemPromptOptions = {
-    cwd: "/tmp",
+    cwd: tmpdir(),
     selectedTools: [],
     hiddenTools: [],
     toolSnippets: {},
@@ -58,16 +62,16 @@ export interface SentMessage {
   options: Parameters<ExtensionAPI["sendMessage"]>[1];
 }
 
-type CompactionReason = "manual" | "threshold" | "overflow";
-
 interface CompactionEventOptions {
-  reason?: CompactionReason;
+  reason?: SessionCompactEvent["reason"];
   willRetry?: boolean;
   summary?: string;
   tokensBefore?: number;
 }
 
-export function sessionBeforeCompactEvent(options: CompactionEventOptions = {}): object {
+export function sessionBeforeCompactEvent(
+  options: CompactionEventOptions = {},
+): SessionBeforeCompactEvent {
   return {
     type: "session_before_compact",
     preparation: {
@@ -75,7 +79,7 @@ export function sessionBeforeCompactEvent(options: CompactionEventOptions = {}):
       turnPrefixMessages: [],
       firstKeptEntryId: "entry-1",
       isSplitTurn: false,
-      tokensBefore: 100,
+      tokensBefore: options.tokensBefore ?? 100,
       fileOps: { read: new Set(), written: new Set(), edited: new Set() },
       settings: { enabled: true, reserveTokens: 16_384, keepRecentTokens: 20_000 },
     },
@@ -107,8 +111,8 @@ export function sessionCompactEvent(options: CompactionEventOptions = {}): Sessi
 }
 
 export function sessionShutdownEvent(
-  reason: "quit" | "reload" | "new" | "resume" | "fork" = "quit",
-): object {
+  reason: SessionShutdownEvent["reason"] = "quit",
+): SessionShutdownEvent {
   return { type: "session_shutdown", reason };
 }
 
@@ -117,7 +121,6 @@ interface HarnessOptions {
   idle?: boolean;
   pendingMessages?: boolean;
   contextWindow?: number;
-  contextUsage?: ReturnType<ExtensionContext["getContextUsage"]>;
 }
 
 type HarnessContext = ExtensionCommandContext &
@@ -126,13 +129,17 @@ type HarnessContext = ExtensionCommandContext &
   };
 
 export async function createRuntimeHarness(options: HarnessOptions = {}): Promise<RuntimeHarness> {
+  const test = getTestContext();
+  assert.ok(test && "after" in test, "Create a runtime harness inside a test.");
   const teardown = new AsyncDisposableStack();
-  after(() => teardown.disposeAsync());
+  test.after(() => teardown.disposeAsync());
+  const { path: cwd } = teardown.use(await mkdtempDisposable(join(tmpdir(), "pi-goal-harness-")));
   const eventBus = createEventBus();
   teardown.defer(() => eventBus.clear());
+  const modelRegistry = await createTestModelRegistry(teardown);
   const loader = new DefaultResourceLoader({
-    cwd: "/tmp",
-    agentDir: "/tmp/pi-goal-harness",
+    cwd,
+    agentDir: join(cwd, "agent"),
     settingsManager: SettingsManager.inMemory(),
     eventBus,
     noExtensions: true,
@@ -143,7 +150,7 @@ export async function createRuntimeHarness(options: HarnessOptions = {}): Promis
     extensionFactories: [goalExtension],
   });
   await loader.reload();
-  const harness = new RuntimeHarness(loader, eventBus, options);
+  const harness = new RuntimeHarness(loader, eventBus, cwd, modelRegistry, options);
   teardown.defer(() => harness.shutdown("quit"));
   return harness;
 }
@@ -163,12 +170,13 @@ export class RuntimeHarness {
     abortCount: number;
     idle: boolean;
     pendingMessages: boolean;
-    contextUsage: HarnessOptions["contextUsage"];
   };
 
   constructor(
     loader: DefaultResourceLoader,
     eventBus: EventBusController,
+    cwd: string,
+    modelRegistry: ModelRegistry,
     options: HarnessOptions,
   ) {
     this.eventBus = eventBus;
@@ -178,9 +186,8 @@ export class RuntimeHarness {
       abortCount: 0,
       idle: options.idle ?? true,
       pendingMessages: options.pendingMessages ?? false,
-      contextUsage: options.contextUsage,
     };
-    const sessionManager = SessionManager.inMemory("/tmp");
+    const sessionManager = SessionManager.inMemory(cwd);
     sessionManager.getBranch = () => this.entries;
     sessionManager.getEntries = () => this.entries;
     sessionManager.buildContextEntries = () => this.entries;
@@ -188,9 +195,9 @@ export class RuntimeHarness {
     const runner = new ExtensionRunner(
       [this.extension],
       loader.getExtensions().runtime,
-      "/tmp",
+      cwd,
       sessionManager,
-      testModelRegistry,
+      modelRegistry,
     );
     this.ui = {
       ...testUi(),
@@ -202,8 +209,8 @@ export class RuntimeHarness {
     const native = runner.createCommandContext();
     this.context = {
       ...native,
-      runInBackground: (_customType: string, _work: unknown): never => {
-        throw new Error("ctx.runInBackground is not implemented in this test harness.");
+      runInBackground: () => {
+        throw new Error("Background work is not available in this harness.");
       },
       tools: [],
       executeTool: () => {
@@ -215,9 +222,9 @@ export class RuntimeHarness {
       compact: () => {
         throw new Error("ctx.compact is not used by pi-codex-goal.");
       },
-      getContextUsage: () => this.runtime.contextUsage,
+      getContextUsage: () => undefined,
       getSystemPrompt: () => "",
-      getSystemPromptOptions: () => ({ cwd: "/tmp" }),
+      getSystemPromptOptions: () => ({ cwd }),
       hasPendingMessages: () => this.runtime.pendingMessages,
       isIdle: () => this.runtime.idle,
       isProjectTrusted: () => true,
@@ -331,9 +338,6 @@ export class RuntimeHarness {
   setPendingMessages(pendingMessages: boolean): void {
     this.runtime.pendingMessages = pendingMessages;
   }
-  setContextUsage(contextUsage: ReturnType<ExtensionContext["getContextUsage"]>): void {
-    this.runtime.contextUsage = contextUsage;
-  }
   setContextWindow(contextWindow: number): void {
     this.context.model = testModel(contextWindow);
   }
@@ -345,20 +349,12 @@ export class RuntimeHarness {
   }
 }
 
-export interface TestAssistantUsage {
+interface TestAssistantUsage {
   input: number;
   output: number;
   cacheRead?: number;
   cacheWrite?: number;
   totalTokens?: number;
-}
-
-export function flushContinuationScheduler(): void {
-  mock.timers.tick(CONTINUATION_RETRY_MS);
-}
-
-export function fireProviderLimitAutoResume(): void {
-  mock.timers.tick(PROVIDER_LIMIT_AUTO_RESUME_MS);
 }
 
 export function countGoalSetEntries(
@@ -418,9 +414,16 @@ export async function deliverQueuedMessage(
   sent: SentMessage,
 ): Promise<QueuedGoalContextCarrier> {
   const message = queuedCustomMessage(sent);
+  await deliverContextMessage(harness, message);
+  return message;
+}
+
+async function deliverContextMessage(
+  harness: RuntimeHarness,
+  message: QueuedGoalContextCarrier,
+): Promise<void> {
   await harness.emit("message_start", { type: "message_start", message });
   await emitMessageEnd(harness, message);
-  return message;
 }
 
 export function goalCustomContextMessage(options: {
@@ -439,11 +442,7 @@ export function goalCustomContextMessage(options: {
   };
 }
 
-export interface ProviderContextResult {
-  messages: QueuedGoalContextCarrier[];
-}
-
-export type ProviderContextHandlerResult = ProviderContextResult | undefined;
+type ProviderContextHandlerResult = { messages: QueuedGoalContextCarrier[] } | undefined;
 
 function parseProviderContextHandlerResult(result: unknown): ProviderContextHandlerResult {
   if (result === undefined) {
@@ -451,21 +450,11 @@ function parseProviderContextHandlerResult(result: unknown): ProviderContextHand
   }
 
   assert.ok(isRecord(result), "Expected provider context handler result object.");
-  const candidate = result;
+  const messages = result["messages"];
   assert.ok(
-    Array.isArray(candidate["messages"]),
-    "Expected provider context handler messages array.",
+    Array.isArray(messages) && messages.every(isQueuedGoalContextCarrier),
+    "Expected provider context handler messages with roles and timestamps.",
   );
-
-  const messages: QueuedGoalContextCarrier[] = [];
-  for (const [index, message] of candidate["messages"].entries()) {
-    assert.ok(
-      isQueuedGoalContextCarrier(message),
-      `Expected provider context message ${index} to include a numeric timestamp.`,
-    );
-    messages.push(message);
-  }
-
   return { messages };
 }
 
@@ -493,11 +482,9 @@ export async function emitQueuedTurnThroughContext(
 ): Promise<ProviderContextHandlerResult[]> {
   await harness.emit("turn_start", { type: "turn_start", turnIndex, timestamp: turnIndex + 1 });
   for (const message of messages) {
-    await harness.emit("message_start", { type: "message_start", message });
-    await emitMessageEnd(harness, message);
+    await deliverContextMessage(harness, message);
   }
-  const results = await harness.emit("context", { type: "context", messages });
-  return results.map(parseProviderContextHandlerResult);
+  return emitProviderContext(harness, messages);
 }
 
 /** Emits `message_end` and, like Pi, replaces the delivered message in place with any handler replacement. */
@@ -557,25 +544,6 @@ export function assistantMessage(
   };
 }
 
-export async function emitPersistentAssistantError(
-  harness: RuntimeHarness,
-  turnIndex: number,
-  errorMessage: string,
-): Promise<void> {
-  const message = assistantMessage("error", { input: 1, output: 1 }, errorMessage);
-  await harness.emit("turn_start", { type: "turn_start", turnIndex, timestamp: turnIndex + 1 });
-  await harness.emit("turn_end", {
-    type: "turn_end",
-    turnIndex,
-    message,
-    toolResults: [],
-  });
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [message],
-  });
-}
-
 export async function emitHostSessionCompact(
   harness: RuntimeHarness,
   options: CompactionEventOptions = {},
@@ -588,9 +556,31 @@ export async function emitHostSessionCompact(
 export async function emitSilentContextOverflow(
   harness: RuntimeHarness,
   turnIndex: number,
-  message: ReturnType<typeof assistantMessage>,
+  message: AssistantMessage,
+): Promise<void> {
+  await emitAssistantTurn(harness, turnIndex, message);
+}
+
+export async function emitPersistentAssistantError(
+  harness: RuntimeHarness,
+  turnIndex: number,
+  errorMessage: string,
+): Promise<void> {
+  await emitAssistantTurn(
+    harness,
+    turnIndex,
+    assistantMessage("error", { input: 1, output: 1 }, errorMessage),
+  );
+}
+
+async function emitAssistantTurn(
+  harness: RuntimeHarness,
+  turnIndex: number,
+  message: AssistantMessage,
 ): Promise<void> {
   await harness.emit("turn_start", { type: "turn_start", turnIndex, timestamp: turnIndex + 1 });
+  // Pi journals the final assistant message before the turn_end handler runs.
+  harness.appendMessage(message);
   await harness.emit("turn_end", {
     type: "turn_end",
     turnIndex,
@@ -601,4 +591,22 @@ export async function emitSilentContextOverflow(
     type: "agent_end",
     messages: [message],
   });
+}
+
+export function assertContinuationQueued(harness: RuntimeHarness, goalId?: string): SentMessage {
+  let expectedGoalId = goalId;
+  if (expectedGoalId === undefined) {
+    const goal = harness.snapshot().goal;
+    assert.equal(goal?.status, "active");
+    expectedGoalId = goal.goalId;
+  }
+  assert.equal(harness.sentMessages.length, 1);
+  const [sent] = harness.sentMessages;
+  assert.ok(sent);
+  assert.equal(sent.message.customType, CUSTOM_ENTRY_TYPE);
+  assert.partialDeepStrictEqual(sent.message.details, {
+    kind: "continuation",
+    goalId: expectedGoalId,
+  });
+  return sent;
 }

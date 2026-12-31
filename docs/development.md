@@ -27,9 +27,20 @@ See [quality verification](quality-verification.md) for ownership and verificati
 
 Run tests with an empty HOME/agent profile and a short `TMPDIR` outside your home tree. Keep host-supplied runtime packages in both optional `*` `peerDependencies` and pinned `devDependencies`. When testing local checkout installs, install in only one Pi config scope at a time (see [AGENTS.md](../AGENTS.md)).
 
+## Running tests in parallel
+
+`npm test` and `npm run test:quality` run files in separate processes and randomize test order. To replay a failure, use the seed printed by Node with the same file selection, for example `node --test --test-random-seed=12345 test/*.test.ts`.
+
+CI runs the complete runtime suite on each Pi host. To divide one host's suite between workers, run one [Node shard](https://nodejs.org/api/cli.html#--test-shard) per worker against the same checkout:
+
+```sh
+node --test --test-shard=1/2 test/*.test.ts
+node --test --test-shard=2/2 test/*.test.ts
+```
+
 ## Native delivery, compaction, and PTY probes
 
-`test/native-delivery.test.ts`, `test/native-recovery-compaction.test.ts`, `test/native-waiting-blocked.test.ts`, `test/provider-context.test.ts`, `test/goal-compaction.test.ts`, and `test/goal-runtime-status.test.ts` cover custom-message delivery ownership, unchanged provider prefixes, post-compaction one-shot objective refresh, and single-row terminal-sanitized objective rendering (`stripTerminalSequences()` + `truncateToWidth()`).
+`test/native-*.test.ts` exercises delivery, compaction, recovery, and goal lifecycle behavior in real Pi sessions. `test/provider-context.test.ts`, `test/goal-compaction.test.ts`, and `test/goal-runtime-status.test.ts` cover provider prefix stability, one-shot objective refresh, and single-row terminal-safe rendering.
 
 To run the standalone host-bound delivery and PTY probes against an installed `pi-coding-agent` directory (`HOST`) without touching live settings:
 

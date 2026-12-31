@@ -6,14 +6,18 @@ import signal
 import sys
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from types import ModuleType
+from types import FrameType, ModuleType
+from typing import Literal
 from unittest.mock import MagicMock, patch
 
 SCRIPT_PATH = (
     Path(__file__).resolve().parent.parent / "scripts" / "delivery-ownership-pty.py"
 )
+
+type SignalHandler = Callable[[int, FrameType | None], object] | int | None
 
 
 def _load_probe_module() -> ModuleType:
@@ -36,35 +40,33 @@ probe = _load_probe_module()
 class TraceAndJournalIngressTest(unittest.TestCase):
     def test_parse_trace_event_variants(self) -> None:
         source = Path("events.jsonl")
-        self.assertEqual(
-            probe.parse_trace_event(b'{"type": "ready"}', source),
-            probe.ReadyEvent(),
-        )
-        self.assertEqual(
-            probe.parse_trace_event(b'{"type": "settled"}', source),
-            probe.SettledEvent(),
-        )
-        self.assertEqual(
-            probe.parse_trace_event(
-                b'{"type": "editor-snapshot", "text": "draft"}', source
+        cases: tuple[tuple[bytes, object], ...] = (
+            (b'{"type": "ready"}', probe.ReadyEvent()),
+            (b'{"type": "settled"}', probe.SettledEvent()),
+            (
+                b'{"type": "editor-snapshot", "text": "draft"}',
+                probe.EditorSnapshotEvent(text="draft"),
             ),
-            probe.EditorSnapshotEvent(text="draft"),
-        )
-        self.assertEqual(
-            probe.parse_trace_event(
+            (
                 b'{"type": "provider", "phase": "held", "messages": [{"role": "user"}]}',
-                source,
+                probe.ProviderEvent(phase="held", messages=({"role": "user"},)),
             ),
-            probe.ProviderEvent(phase="held", messages=({"role": "user"},)),
+            (
+                b'{"type": "provider", "phase": null, "messages": []}',
+                probe.ProviderEvent(phase=None, messages=()),
+            ),
+            (
+                b'{"type": "input", "text": "hi"}',
+                probe.OtherTraceEvent(event_type="input"),
+            ),
         )
-        self.assertEqual(
-            probe.parse_trace_event(b'{"type": "input", "text": "hi"}', source),
-            probe.OtherTraceEvent(event_type="input"),
-        )
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(probe.parse_trace_event(raw, source), expected)
 
     def test_parse_trace_event_rejects_malformed_records(self) -> None:
         source = Path("events.jsonl")
-        invalid_lines = [
+        invalid_lines = (
             b"{not-json",
             b"[]",
             b'{"type": 123}',
@@ -72,33 +74,34 @@ class TraceAndJournalIngressTest(unittest.TestCase):
             b'{"type": "provider", "phase": 7, "messages": []}',
             b'{"type": "provider", "phase": "held", "messages": "bad"}',
             b'{"type": "provider", "phase": "held", "messages": ["not-a-dict"]}',
-        ]
+        )
         for line in invalid_lines:
             with self.subTest(line=line), self.assertRaises(ValueError):
                 probe.parse_trace_event(line, source)
 
     def test_parse_journal_entry_variants_and_errors(self) -> None:
         source = Path("session.jsonl")
-        self.assertIsNone(
-            probe.parse_journal_entry('{"type": "session", "id": "1"}', source)
-        )
-        self.assertEqual(
-            probe.parse_journal_entry(
-                '{"type": "custom_message", "content": "hello"}', source
+        valid_cases: tuple[tuple[str, object], ...] = (
+            ('{"type": "session", "id": "1"}', None),
+            (
+                '{"type": "custom_message", "content": "hello"}',
+                probe.JournalContentEntry(entry_type="custom_message", content="hello"),
             ),
-            probe.JournalContentEntry(entry_type="custom_message", content="hello"),
-        )
-        self.assertEqual(
-            probe.parse_journal_entry(
+            (
                 '{"type": "message", "message": {"role": "user", "content": "nested"}}',
-                source,
+                probe.JournalContentEntry(entry_type="message", content="nested"),
             ),
-            probe.JournalContentEntry(entry_type="message", content="nested"),
         )
-        with self.assertRaises(ValueError):
-            probe.parse_journal_entry('{"type": "message", "message": "bad"}', source)
-        with self.assertRaises(ValueError):
-            probe.parse_journal_entry('{"type": "message"}', source)
+        for raw, expected in valid_cases:
+            with self.subTest(valid=raw):
+                self.assertEqual(probe.parse_journal_entry(raw, source), expected)
+
+        for raw in (
+            '{"type": "message", "message": "bad"}',
+            '{"type": "message"}',
+        ):
+            with self.subTest(invalid=raw), self.assertRaises(ValueError):
+                probe.parse_journal_entry(raw, source)
 
     def test_trace_reader_incremental_partial_and_truncation_reset(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,32 +132,31 @@ class TraceAndJournalIngressTest(unittest.TestCase):
 
             trace_path.write_bytes(b'{"type": "ready"}\n{"type": "edi')
             self.assertEqual(reader.all(), [probe.ReadyEvent()])
-            saved_offset = reader.offset
-            saved_partial = reader.partial
+            saved_state = (reader.offset, reader.partial, list(reader.events))
 
-            with trace_path.open("ab") as handle:
-                handle.write(
-                    b'tor-snapshot", "text": "ok"}\n{malformed\n{"type": "settled"}\n{"partial'
-                )
-            with self.assertRaises(ValueError):
-                reader.read_new()
-
-            self.assertEqual(reader.offset, saved_offset)
-            self.assertEqual(reader.partial, saved_partial)
-            self.assertEqual(reader.events, [probe.ReadyEvent()])
-
-            # Truncation followed by malformed JSON must also leave reader state intact.
-            trace_path.write_bytes(b"{broken\n")
-            with self.assertRaises(ValueError):
-                reader.read_new()
-
-            self.assertEqual(reader.offset, saved_offset)
-            self.assertEqual(reader.partial, saved_partial)
-            self.assertEqual(reader.events, [probe.ReadyEvent()])
+            cases: tuple[tuple[str, Literal["ab", "wb"], bytes], ...] = (
+                (
+                    "append-corrupt",
+                    "ab",
+                    b'tor-snapshot", "text": "ok"}\n{malformed\n{"type": "settled"}\n{"partial',
+                ),
+                ("truncate-corrupt", "wb", b"{broken\n"),
+            )
+            for name, mode, payload in cases:
+                with self.subTest(case=name):
+                    with trace_path.open(mode) as handle:
+                        handle.write(payload)
+                    with self.assertRaises(ValueError):
+                        reader.read_new()
+                    self.assertEqual(
+                        (reader.offset, reader.partial, reader.events),
+                        saved_state,
+                    )
 
 
 class CliValidationAndSignalTest(unittest.TestCase):
-    def _create_valid_inputs(self, root: Path) -> tuple[Path, Path, Path, Path]:
+    @staticmethod
+    def _create_valid_inputs(root: Path) -> tuple[Path, Path, Path, Path]:
         node = root / "node"
         node.write_text("#!/bin/sh\n", encoding="utf-8")
         host = root / "host"
@@ -163,8 +165,46 @@ class CliValidationAndSignalTest(unittest.TestCase):
         source = root / "source"
         (source / "extensions").mkdir(parents=True)
         (source / "extensions" / "index.ts").write_text("", encoding="utf-8")
-        output = root / "out"
-        return node, host, source, output
+        return node, host, source, root / "out"
+
+    @staticmethod
+    def _argv(node: Path, host: Path, source: Path, output: Path) -> list[str]:
+        return [
+            "--node",
+            str(node),
+            "--host",
+            str(host),
+            "--source",
+            str(source),
+            "--output",
+            str(output),
+        ]
+
+    def _preserve_signal_state(
+        self,
+    ) -> tuple[dict[signal.Signals, SignalHandler], set[int]]:
+        signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        prev_handlers: dict[signal.Signals, SignalHandler] = {
+            sig: signal.getsignal(sig) for sig in signals
+        }
+        prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
+
+        def restore() -> None:
+            for sig in signals:
+                signal.signal(sig, signal.SIG_IGN)
+            signal.pthread_sigmask(signal.SIG_SETMASK, prev_mask)
+            for sig, handler in prev_handlers.items():
+                signal.signal(sig, handler)
+
+        self.addCleanup(restore)
+        return prev_handlers, prev_mask
+
+    def _assert_evidence(self, out: Path, raw_bytes: bytes, exit_code: int) -> None:
+        self.assertEqual(
+            json.loads((out / "process-result.json").read_text(encoding="utf-8")),
+            {"exitCode": exit_code},
+        )
+        self.assertEqual((out / "terminal.ansi").read_bytes(), raw_bytes)
 
     def test_help_documents_all_cli_options(self) -> None:
         stdout = io.StringIO()
@@ -191,64 +231,28 @@ class CliValidationAndSignalTest(unittest.TestCase):
             existing_output = root / "existing-out"
             existing_output.mkdir()
 
-            cases = [
+            cases = (
                 (
                     "missing node",
-                    [
-                        "--node",
-                        str(root / "missing-node"),
-                        "--host",
-                        str(host),
-                        "--source",
-                        str(source),
-                        "--output",
-                        str(output),
-                    ],
+                    self._argv(root / "missing-node", host, source, output),
                     "node executable not found",
                 ),
                 (
                     "missing host cli",
-                    [
-                        "--node",
-                        str(node),
-                        "--host",
-                        str(root / "empty-host"),
-                        "--source",
-                        str(source),
-                        "--output",
-                        str(output),
-                    ],
+                    self._argv(node, root / "empty-host", source, output),
                     "Pi host CLI not found",
                 ),
                 (
                     "missing source entry",
-                    [
-                        "--node",
-                        str(node),
-                        "--host",
-                        str(host),
-                        "--source",
-                        str(root / "empty-source"),
-                        "--output",
-                        str(output),
-                    ],
+                    self._argv(node, host, root / "empty-source", output),
                     "extension entry point not found",
                 ),
                 (
                     "existing output",
-                    [
-                        "--node",
-                        str(node),
-                        "--host",
-                        str(host),
-                        "--source",
-                        str(source),
-                        "--output",
-                        str(existing_output),
-                    ],
+                    self._argv(node, host, source, existing_output),
                     "output directory already exists",
                 ),
-            ]
+            )
             for name, argv, expected_error in cases:
                 with self.subTest(case=name):
                     stdout = io.StringIO()
@@ -265,6 +269,7 @@ class CliValidationAndSignalTest(unittest.TestCase):
     def test_probe_session_close_reaps_process_group_writes_evidence_and_restores_signals(
         self,
     ) -> None:
+        prev_handlers, _ = self._preserve_signal_state()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             session = probe.ProbeSession(
@@ -275,11 +280,13 @@ class CliValidationAndSignalTest(unittest.TestCase):
             )
             session.terminal.raw.extend(b"captured-bytes")
 
-            prev_term = signal.getsignal(signal.SIGTERM)
-            prev_hup = signal.getsignal(signal.SIGHUP)
             session.install_signal_handlers()
-            self.assertNotEqual(signal.getsignal(signal.SIGTERM), prev_term)
-            self.assertNotEqual(signal.getsignal(signal.SIGHUP), prev_hup)
+            self.assertNotEqual(
+                signal.getsignal(signal.SIGTERM), prev_handlers[signal.SIGTERM]
+            )
+            self.assertNotEqual(
+                signal.getsignal(signal.SIGHUP), prev_handlers[signal.SIGHUP]
+            )
 
             with (
                 patch.object(probe.os, "waitpid", side_effect=[(0, 0), (99999, 0)]),
@@ -292,15 +299,16 @@ class CliValidationAndSignalTest(unittest.TestCase):
             self.assertEqual(exit_code, 0)
             killpg.assert_called_once_with(99999, signal.SIGTERM)
             close_fd.assert_called_once_with(77)
-            self.assertEqual(signal.getsignal(signal.SIGTERM), prev_term)
-            self.assertEqual(signal.getsignal(signal.SIGHUP), prev_hup)
             self.assertEqual(
-                json.loads((out / "process-result.json").read_text(encoding="utf-8")),
-                {"exitCode": 0},
+                signal.getsignal(signal.SIGTERM), prev_handlers[signal.SIGTERM]
             )
-            self.assertEqual((out / "terminal.ansi").read_bytes(), b"captured-bytes")
+            self.assertEqual(
+                signal.getsignal(signal.SIGHUP), prev_handlers[signal.SIGHUP]
+            )
+            self._assert_evidence(out, b"captured-bytes", 0)
 
     def test_probe_session_close_masks_sigint_across_teardown(self) -> None:
+        prev_handlers, prev_mask = self._preserve_signal_state()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             session = probe.ProbeSession(
@@ -310,14 +318,9 @@ class CliValidationAndSignalTest(unittest.TestCase):
                 fd=77,
             )
             session.terminal.raw.extend(b"teardown-bytes")
-
-            prev_int = signal.getsignal(signal.SIGINT)
-            prev_term = signal.getsignal(signal.SIGTERM)
-            prev_hup = signal.getsignal(signal.SIGHUP)
-            prev_mask = signal.pthread_sigmask(signal.SIG_BLOCK, set())
             session.install_signal_handlers()
 
-            observed_states: list[tuple[set[int], object]] = []
+            observed_states: list[tuple[set[int], SignalHandler]] = []
 
             def fake_waitpid(_pid: int, _options: int) -> tuple[int, int]:
                 blocked = signal.pthread_sigmask(signal.SIG_BLOCK, set())
@@ -341,56 +344,43 @@ class CliValidationAndSignalTest(unittest.TestCase):
                 )
             )
             self.assertEqual(int_handler_during_close, signal.SIG_IGN)
-            self.assertEqual(signal.getsignal(signal.SIGINT), prev_int)
-            self.assertEqual(signal.getsignal(signal.SIGTERM), prev_term)
-            self.assertEqual(signal.getsignal(signal.SIGHUP), prev_hup)
+            for sig, expected_handler in prev_handlers.items():
+                self.assertEqual(signal.getsignal(sig), expected_handler)
             self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, set()), prev_mask)
-            self.assertEqual(
-                json.loads((out / "process-result.json").read_text(encoding="utf-8")),
-                {"exitCode": 0},
-            )
-            self.assertEqual((out / "terminal.ansi").read_bytes(), b"teardown-bytes")
+            self._assert_evidence(out, b"teardown-bytes", 0)
 
     def test_main_signal_exit_codes(self) -> None:
-        cases = [
-            (KeyboardInterrupt(), 130),
-            (probe.SignalInterruptedError(int(signal.SIGTERM)), 143),
-            (probe.SignalInterruptedError(int(signal.SIGHUP)), 129),
-        ]
-        for raised, expected_code in cases:
-            with (
-                self.subTest(expected_code=expected_code),
-                tempfile.TemporaryDirectory() as tmp,
-            ):
-                root = Path(tmp)
-                node, host, source, output = self._create_valid_inputs(root)
-                fake_session = MagicMock()
-                fake_session.close.return_value = -15
-                stdout = io.StringIO()
-                stderr = io.StringIO()
-                with (
-                    patch.object(
-                        probe, "start_probe_session", return_value=fake_session
-                    ),
-                    patch.object(probe, "run_probe_sequence", side_effect=raised),
-                    redirect_stdout(stdout),
-                    redirect_stderr(stderr),
-                ):
-                    code = probe.main(
-                        [
-                            "--node",
-                            str(node),
-                            "--host",
-                            str(host),
-                            "--source",
-                            str(source),
-                            "--output",
-                            str(output),
-                        ]
+        cases = (
+            (KeyboardInterrupt(), 130, "SIGINT"),
+            (probe.SignalInterruptedError(int(signal.SIGTERM)), 143, "SIGTERM"),
+            (probe.SignalInterruptedError(int(signal.SIGHUP)), 129, "SIGHUP"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            node, host, source, _ = self._create_valid_inputs(root)
+            for raised, expected_code, expected_name in cases:
+                with self.subTest(signal=expected_name):
+                    fake_session = MagicMock()
+                    fake_session.close.return_value = -15
+                    stdout = io.StringIO()
+                    stderr = io.StringIO()
+                    with (
+                        patch.object(
+                            probe, "start_probe_session", return_value=fake_session
+                        ),
+                        patch.object(probe, "run_probe_sequence", side_effect=raised),
+                        redirect_stdout(stdout),
+                        redirect_stderr(stderr),
+                    ):
+                        code = probe.main(
+                            self._argv(
+                                node, host, source, root / f"out-{expected_name}"
+                            )
+                        )
+                    self.assertEqual(code, expected_code)
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertIn(
+                        f"delivery-ownership-pty: interrupted by {expected_name}",
+                        stderr.getvalue(),
                     )
-                self.assertEqual(code, expected_code)
-                self.assertEqual(stdout.getvalue(), "")
-                self.assertIn(
-                    "delivery-ownership-pty: interrupted by", stderr.getvalue()
-                )
-                fake_session.close.assert_called_once()
+                    fake_session.close.assert_called_once()

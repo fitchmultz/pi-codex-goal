@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { test as nodeTest, type TestContext } from "node:test";
+import { test as nodeTest } from "node:test";
 
-function candidate(t: TestContext, covered: boolean) {
-  const root = mkdtempSync(join(tmpdir(), "goal-release-"));
-  t.after(() => {
-    rmSync(root, { recursive: true, force: true });
-  });
+function candidate(root: string, covered: boolean) {
   const write = (path: string, value: unknown) => {
     const file = join(root, path);
     mkdirSync(dirname(file), { recursive: true });
@@ -32,9 +28,10 @@ function candidate(t: TestContext, covered: boolean) {
   const releaseSource = "parent";
   const version = "1.0.0";
   const filename = "candidate.tgz";
+  const tarball = join(root, "npm-candidate", filename);
   const sha256 = hash("sha256", "packed extension");
   write("npm-candidate/release.json", { source, releaseSource, version, filename, sha256, hosts });
-  writeFileSync(join(root, "npm-candidate", filename), "packed extension");
+  writeFileSync(tarball, "packed extension");
   const report = {
     source,
     releaseSource,
@@ -43,37 +40,43 @@ function candidate(t: TestContext, covered: boolean) {
     hosts,
     offline: covered ? "covered-by-pr-receipt" : "passed",
   };
-  const verify = (prCovered: boolean) => {
+  const verify = (prCovered: boolean, error?: RegExp) => {
     write("goal-evidence/report.json", report);
     const script = join(import.meta.dirname, "../../scripts/release-verify-evidence.ts");
-    return spawnSync(process.execPath, [script, "--root", root], {
+    const result = spawnSync(process.execPath, [script, "--root", root], {
       env: { ...process.env, PR_COVERED: String(prCovered) },
       encoding: "utf8",
     });
+    assert.ifError(result.error);
+    assert.equal(result.status, error === undefined ? 0 : 1, result.stdout + result.stderr);
+    if (error !== undefined) {
+      assert.match(result.stderr, error);
+    }
   };
-  return { report, verify, write };
+  return { report, tarball, verify, write };
 }
 
 nodeTest(
   "only verified PR coverage can replace delivery reports, never host or candidate checks",
-  (t) => {
-    const { report, verify, write } = candidate(t, true);
-    const result = verify(true);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(verify(false).stderr, /covered-by-pr-receipt/);
+  () => {
+    using fixture = mkdtempDisposableSync(join(tmpdir(), "goal-release-"));
+    const { report, tarball, verify } = candidate(fixture.path, true);
+    verify(true);
+    verify(false, /covered-by-pr-receipt/);
     const original = report.hosts.fork.cliSha256;
     report.hosts.fork.cliSha256 = report.hosts.official.cliSha256;
-    assert.match(verify(true).stderr, /fork host cliSha256 differs/);
+    verify(true, /fork host cliSha256 differs/);
     report.hosts.fork.cliSha256 = original;
-    write("npm-candidate/candidate.tgz", "changed");
-    assert.match(verify(true).stderr, /Candidate tarball differs/);
+    appendFileSync(tarball, "changed");
+    verify(true, /Candidate tarball differs/);
   },
 );
 
 nodeTest(
   "release qualification needs passing SDK and PTY reports on both hosts without coverage",
-  (t) => {
-    const { verify, write } = candidate(t, false);
+  () => {
+    using fixture = mkdtempDisposableSync(join(tmpdir(), "goal-release-"));
+    const { verify, write } = candidate(fixture.path, false);
     for (const host of ["official", "fork"]) {
       const path = `goal-evidence/${host}`;
       write(`${path}/identity/report.json`, [{ acceptancePassed: true }]);
@@ -88,18 +91,17 @@ nodeTest(
         });
       }
     }
-    const result = verify(false);
-    assert.equal(result.status, 0, result.stderr);
+    verify(false);
     write("goal-evidence/official/identity/report.json", []);
-    assert.match(verify(false).stderr, /missing identity cases/);
+    verify(false, /missing identity cases/);
     write("goal-evidence/official/identity/report.json", [{ acceptancePassed: true }]);
     write("goal-evidence/fork/fullscreen/report.json", { acceptancePassed: false });
-    assert.match(verify(false).stderr, /fullscreen failed/);
+    verify(false, /fullscreen failed/);
     write("goal-evidence/fork/fullscreen/report.json", {
       acceptancePassed: true,
       restorationAttempted: true,
     });
     write("goal-evidence/official/role/report.json", { route: "custom", extraSummaries: 0 });
-    assert.match(verify(false).stderr, /expected role cases/);
+    verify(false, /expected role cases/);
   },
 );

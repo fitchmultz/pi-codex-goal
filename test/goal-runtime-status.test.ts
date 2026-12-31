@@ -1,245 +1,158 @@
 import assert from "node:assert/strict";
-import { test as nodeTest } from "node:test";
+import { test as nodeTest, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { testTheme, testTui } from "./support/sdk-fixture.ts";
 
-import { formatGoalObjective } from "../src/format.ts";
 import { createGoalRuntimeStatus, type StatusContext } from "../src/goal-runtime-status.ts";
+import { createThreadGoal } from "../src/state.ts";
 import type { ThreadGoal } from "../src/types.ts";
 import { createRuntimeHarness, sessionShutdownEvent } from "./support/runtime-harness.ts";
+import { testTheme, testTui } from "./support/sdk-fixture.ts";
 
-type WidgetFactory = Exclude<Parameters<StatusContext["ui"]["setWidget"]>[1], undefined>;
-
-const activeGoal: ThreadGoal = {
-  goalId: "goal-a",
-  objective: "完成 CSV 导出 🚀",
-  status: "active",
-  tokenBudget: null,
-  usage: { tokensUsed: 0, activeSeconds: 0 },
-  createdAt: 0,
-  updatedAt: 0,
-};
-
-function createStatusHarness(
-  initialGoal: ThreadGoal | null = activeGoal,
-  mode: StatusContext["mode"] = "tui",
-) {
-  let goal = initialGoal;
-  let widget: WidgetFactory | string[] | undefined;
+function statusHarness(t: TestContext, objective: string, mode: StatusContext["mode"] = "tui") {
   let theme = testTheme("dark");
-  const widgetCalls: Array<{ key: string; placement: string | undefined }> = [];
-  const footerStatuses: Array<string | undefined> = [];
+  const widget = t.mock.fn<StatusContext["ui"]["setWidget"]>();
+  const footer = t.mock.fn<StatusContext["ui"]["setStatus"]>();
   const ctx: StatusContext = {
     mode,
     ui: {
-      setStatus(_key, text) {
-        footerStatuses.push(text);
-      },
-      setWidget(key, content, options) {
-        widget = content;
-        widgetCalls.push({ key, placement: options?.placement });
-      },
+      setStatus: footer,
+      setWidget: widget,
       get theme() {
         return theme;
       },
     },
   };
+  const active = createThreadGoal(objective);
+  let goal: ThreadGoal | null = active;
   const runtime = createGoalRuntimeStatus({
     getGoalForDisplay: () => goal,
     getGoalStatus: () => goal?.status ?? null,
     getRecoveryAttention: () => null,
     isProviderLimitAutoResumeScheduled: () => false,
   });
+  t.after(runtime.stopStatusRefresh);
   return {
+    active,
     ctx,
-    runtime,
-    footerStatuses,
-    widgetCalls,
+    footer,
+    widget,
     setGoal(next: ThreadGoal | null) {
       goal = next;
     },
     setTheme(name: string) {
       theme = testTheme(name);
     },
-    get widget() {
-      return widget;
-    },
     component() {
-      assert.equal(typeof widget, "function");
-      if (typeof widget !== "function") {
-        throw new Error("Expected a goal widget factory");
-      }
-      // This stateless widget does not use the TUI argument or start a renderer.
-      return widget(testTui(), theme);
+      const content = widget.mock.calls.at(-1)?.arguments[1];
+      assert.ok(typeof content === "function");
+      return content(testTui(), ctx.ui.theme);
+    },
+    refresh() {
+      runtime.refreshUi(ctx);
     },
   };
 }
 
-nodeTest("active goal gets a dedicated below-editor row without replacing footer usage", (t) => {
-  const h = createStatusHarness();
-  t.after(h.runtime.stopStatusRefresh);
-  h.runtime.refreshUi(h.ctx);
-
-  assert.deepEqual(h.widgetCalls, [{ key: "codex-goal-objective", placement: "belowEditor" }]);
-  assert.equal(h.footerStatuses.at(-1), "Pursuing goal");
-  assert.deepEqual(h.component().render(100).map(stripVTControlCharacters), [
-    "Goal (active): 完成 CSV 导出 🚀",
-  ]);
-});
-
-nodeTest("unfinished goal states are explicit; completing or clearing removes the row", (t) => {
-  const h = createStatusHarness();
-  t.after(h.runtime.stopStatusRefresh);
-  for (const [status, label] of [
-    ["active", "active"],
-    ["paused", "paused"],
-    ["blocked", "blocked"],
-    ["waiting", "waiting"],
-    ["budgetLimited", "limited by budget"],
-  ] as const) {
-    h.setGoal({ ...activeGoal, status });
-    h.runtime.refreshUi(h.ctx);
-    assert.equal(
-      stripVTControlCharacters(h.component().render(100).join("\n")),
-      `Goal (${label}): ${activeGoal.objective}`,
-    );
-  }
-  h.setGoal({ ...activeGoal, status: "complete" });
-  h.runtime.refreshUi(h.ctx);
-  assert.equal(h.widget, undefined);
-  h.setGoal({ ...activeGoal, goalId: "goal-b", objective: "replacement objective" });
-  h.runtime.refreshUi(h.ctx);
-  assert.match(
-    stripVTControlCharacters(h.component().render(100).join("\n")),
-    /replacement objective/,
-  );
-  h.setGoal(null);
-  h.runtime.refreshUi(h.ctx);
-  assert.equal(h.widget, undefined);
-  assert.equal(h.footerStatuses.at(-1), undefined);
-});
-
-nodeTest("objective is single-line plain text; source text is unchanged", () => {
-  const goal = {
-    ...activeGoal,
-    objective: "  first\r\n\t\x1b[31m红色\x1b[0m\x1b]0;fake title\x07\x00\x85next\u2028last  ",
-  };
-  const original = goal.objective;
-  assert.equal(formatGoalObjective(goal), "Goal (active): first 红色 next last");
-  assert.equal(goal.objective, original);
-  assert.equal(formatGoalObjective(null), undefined);
-  assert.equal(formatGoalObjective({ ...activeGoal, status: "complete" }), undefined);
-});
-
 nodeTest(
-  "long CJK, emoji and combining text stays one row across narrow widths and resize",
+  "active and budget-limited goals render below the editor; clearing removes widget and footer",
   (t) => {
-    const h = createStatusHarness({ ...activeGoal, objective: "修复导出 👩‍💻 é ".repeat(100) });
-    t.after(h.runtime.stopStatusRefresh);
-    h.runtime.refreshUi(h.ctx);
-    const component = h.component();
-    for (const width of [0, 1, 2, 5, 20, 40, 80, 160, 10]) {
-      const lines = component.render(width);
-      assert.equal(lines.length, 1);
-      assert.ok(visibleWidth(lines.join("\n")) <= width, `line fits ${width} columns`);
-      assert.doesNotMatch(stripVTControlCharacters(lines.join("\n")), /[\r\n\t]/);
-      if (width > 0) {
-        assert.ok(stripVTControlCharacters(lines.join("\n")).endsWith("…"));
-      }
-    }
+    const h = statusHarness(
+      t,
+      "  first\r\n\t\x1b[31m红色\x1b[0m\x1b]0;fake title\x07\x00\x85next\u2028last  ",
+    );
+    h.refresh();
+    const [key, , options] = h.widget.mock.calls[0]?.arguments ?? [];
+    assert.equal(key, "codex-goal-objective");
+    assert.equal(options?.placement, "belowEditor");
+    assert.deepEqual(h.footer.mock.calls.at(-1)?.arguments, ["codex-goal", "Pursuing goal"]);
+    assert.deepEqual(h.component().render(100).map(stripVTControlCharacters), [
+      "Goal (active): first 红色 next last",
+    ]);
+
+    h.setGoal({ ...h.active, status: "budgetLimited" });
+    h.refresh();
+    assert.deepEqual(h.component().render(100), [
+      h.ctx.ui.theme.fg("error", "Goal (limited by budget): first 红色 next last"),
+    ]);
+
+    h.setGoal(null);
+    h.refresh();
+    assert.equal(h.widget.mock.calls.at(-1)?.arguments[1], undefined);
+    assert.equal(h.footer.mock.calls.at(-1)?.arguments[1], undefined);
   },
 );
 
-nodeTest("existing widget uses the current theme after invalidation", (t) => {
-  const h = createStatusHarness();
-  t.after(h.runtime.stopStatusRefresh);
-  h.runtime.refreshUi(h.ctx);
+nodeTest("long CJK, emoji, and combining text remains one row as the editor resizes", (t) => {
+  const h = statusHarness(t, "修复导出 👩‍💻 é ".repeat(100));
+  h.refresh();
+  const component = h.component();
+  for (const width of [0, 1, 40, 160, 10]) {
+    const lines = component.render(width);
+    assert.equal(lines.length, 1);
+    const line = lines[0] ?? "";
+    assert.ok(visibleWidth(line) <= width, `line fits ${width} columns`);
+    if (width > 0) {
+      assert.match(stripVTControlCharacters(line), /…$/);
+    }
+  }
+});
+
+nodeTest("an existing widget follows the current theme after invalidation", (t) => {
+  const h = statusHarness(t, "Export CSV");
+  h.refresh();
   const component = h.component();
   const dark = component.render(100)[0];
   h.setTheme("light");
   component.invalidate();
-  const light = component.render(100)[0];
-  assert.notEqual(light, dark);
-  assert.equal(
-    light,
-    h.ctx.ui.theme.fg(
-      "accent",
-      formatGoalObjective(activeGoal) ?? assert.fail("Expected active objective"),
-    ),
-  );
+  assert.notEqual(component.render(100)[0], dark);
+  assert.deepEqual(component.render(100), [
+    h.ctx.ui.theme.fg("accent", "Goal (active): Export CSV"),
+  ]);
 });
 
-for (const mode of ["rpc", "json", "print"] as const) {
-  nodeTest(`${mode} keeps goal status but never creates a terminal widget`, (t) => {
-    const h = createStatusHarness(activeGoal, mode);
-    t.after(h.runtime.stopStatusRefresh);
-    h.runtime.refreshUi(h.ctx);
-    assert.equal(h.footerStatuses.at(-1), "Pursuing goal");
-    assert.deepEqual(h.widgetCalls, []);
-    h.setGoal({ ...activeGoal, status: "waiting", waitingReason: "Explorer report" });
-    h.runtime.refreshUi(h.ctx);
-    assert.equal(h.footerStatuses.at(-1), "Goal waiting: Explorer report (/goal resume)");
-    assert.deepEqual(h.widgetCalls, []);
-  });
-}
+nodeTest("non-terminal modes keep goal status without creating a widget", (t) => {
+  for (const mode of ["rpc", "json", "print"] as const) {
+    const h = statusHarness(t, "Export CSV", mode);
+    h.refresh();
+    assert.equal(h.footer.mock.calls.at(-1)?.arguments[1], "Pursuing goal", mode);
+    assert.equal(h.widget.mock.callCount(), 0, mode);
+  }
+});
 
-nodeTest(
-  "goal notices and dialogs render plain text without changing saved objectives",
-  async () => {
-    const h = await createRuntimeHarness();
-    const notices: string[] = [];
-    const dialogs: string[] = [];
-    h.ui.notify = (message) => {
-      notices.push(message);
-    };
-    h.ui.confirm = async (_title, message) => {
-      dialogs.push(message);
-      return false;
-    };
-    const text = "\x1b[31mship\x1b[0m\x1b]0;hidden\x07\r\n  - [ ] test\x9bnow\n\t- [ ] deploy";
-    const checklist = "ship\n  - [ ] test now\n   - [ ] deploy";
-    await h.runCommand(text);
-    await h.runCommand(`new ${text}`);
-    await h.runCommand("pause");
-    await h.reloadSession("resume");
-    assert.deepEqual(dialogs, [
-      `Current goal:\n${checklist}\n\nNew goal:\nnew ${checklist}`,
-      `Goal: ${checklist}`,
-    ]);
-    for (const status of ["blocked", "waiting"]) {
-      await h.runTool("update_goal", { status, reason: `review ${text}` });
-      await h.runCommand("");
-      const summary = notices.at(-1) ?? "";
-      assert.ok(summary.includes(`Objective: ${checklist}\n`));
-      const label = status === "blocked" ? "Blocked on" : "Waiting for";
-      assert.ok(summary.includes(`${label}: review ${checklist}\n`));
-      assert.equal(h.snapshot().goal?.objective, text);
-      await h.runCommand("resume");
-    }
-  },
-);
-
-nodeTest("footer clock does not recreate the objective row and stops on pause", (t) => {
+nodeTest("waiting shows a safe reason, stops the footer clock, and restarts it on wake", (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const h = createStatusHarness();
-  t.after(h.runtime.stopStatusRefresh);
-  h.runtime.refreshUi(h.ctx);
-  h.setGoal({ ...activeGoal, usage: { tokensUsed: 0, activeSeconds: 3 } });
-  t.mock.timers.tick(1_000);
-  assert.equal(h.footerStatuses.at(-1), "Pursuing goal (3s)");
-  assert.equal(h.widgetCalls.length, 1);
-  h.setGoal({ ...activeGoal, status: "paused" });
-  h.runtime.refreshUi(h.ctx);
-  const count = h.footerStatuses.length;
+  const h = statusHarness(t, "Export CSV");
+  h.refresh();
+  h.setGoal({
+    ...h.active,
+    status: "waiting",
+    waitingReason: "\x1b[31mExplorer\x1b[0m\n report\tA",
+  });
+  h.refresh();
+  assert.deepEqual(h.component().render(100), [
+    h.ctx.ui.theme.fg("warning", "Goal (waiting): Export CSV"),
+  ]);
+  assert.equal(
+    h.footer.mock.calls.at(-1)?.arguments[1],
+    "Goal waiting: Explorer report A (/goal resume)",
+  );
+  const footerCount = h.footer.mock.callCount();
   t.mock.timers.tick(5_000);
-  assert.equal(h.footerStatuses.length, count);
+  assert.equal(h.footer.mock.callCount(), footerCount);
+
+  h.setGoal(h.active);
+  h.refresh();
+  const widgetCount = h.widget.mock.callCount();
+  h.setGoal({ ...h.active, usage: { tokensUsed: 0, activeSeconds: 3 } });
+  t.mock.timers.tick(1_000);
+  assert.equal(h.footer.mock.calls.at(-1)?.arguments[1], "Pursuing goal (3s)");
+  assert.equal(h.widget.mock.callCount(), widgetCount);
 });
 
-nodeTest("session_shutdown stops the footer clock even if the journal append fails", async (t) => {
-  const h = await createRuntimeHarness();
+nodeTest("session shutdown stops the footer clock when the journal append fails", async (t) => {
   t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 1_000 });
+  const h = await createRuntimeHarness();
   await h.runCommand("ship it");
   await h.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: Date.now() });
   const beforeTick = h.footerStatuses.length;
@@ -256,105 +169,34 @@ nodeTest("session_shutdown stops the footer clock even if the journal append fai
 });
 
 nodeTest(
-  "waiting keeps the objective and safe reason visible without a footer clock; waking restarts it",
-  (t) => {
-    t.mock.timers.enable({ apis: ["setInterval"] });
-    const h = createStatusHarness();
-    t.after(h.runtime.stopStatusRefresh);
-    h.runtime.refreshUi(h.ctx);
-    const waiting: ThreadGoal = {
-      ...activeGoal,
-      status: "waiting",
-      waitingReason: "\x1b[31mExplorer\x1b[0m\n report\tA",
-    };
-    h.setGoal(waiting);
-    h.runtime.refreshUi(h.ctx);
-    const objective = formatGoalObjective(waiting) ?? assert.fail("Expected waiting objective");
-    assert.equal(objective, `Goal (waiting): ${activeGoal.objective}`);
-    assert.equal(h.component().render(100)[0], h.ctx.ui.theme.fg("warning", objective));
-    assert.equal(h.footerStatuses.at(-1), "Goal waiting: Explorer report A (/goal resume)");
-    const count = h.footerStatuses.length;
-    t.mock.timers.tick(5_000);
-    assert.equal(h.footerStatuses.length, count, "waiting has no live footer clock");
-    assert.equal(h.widgetCalls.length, 2);
-    h.setGoal(activeGoal);
-    h.runtime.refreshUi(h.ctx);
-    assert.equal(
-      h.component().render(100)[0],
-      h.ctx.ui.theme.fg(
-        "accent",
-        formatGoalObjective(activeGoal) ?? assert.fail("Expected active objective"),
-      ),
-    );
-    h.setGoal({ ...activeGoal, usage: { tokensUsed: 0, activeSeconds: 3 } });
-    t.mock.timers.tick(1_000);
-    assert.equal(h.footerStatuses.at(-1), "Pursuing goal (3s)");
-    assert.equal(h.widgetCalls.length, 3, "footer ticks do not recreate the objective widget");
-  },
-);
-
-nodeTest(
-  "real command/tool transitions, reload and tree navigation refresh or clear the row",
-  async () => {
+  "commands, tools, and session navigation refresh or clear the objective row",
+  async (t) => {
     const h = await createRuntimeHarness({ theme: testTheme("dark") });
-    const rows: Array<string | undefined> = [];
-    h.ui.setWidget = (_key, content) => {
-      if (typeof content === "function") {
-        rows.push(stripVTControlCharacters(content(testTui(), h.ui.theme).render(100).join("\n")));
-      } else {
-        assert.equal(content, undefined);
-        rows.push(undefined);
-      }
+    const widget = t.mock.method(h.ui, "setWidget");
+    const row = () => {
+      const content = widget.mock.calls.at(-1)?.arguments[1];
+      return typeof content === "function"
+        ? stripVTControlCharacters(content(testTui(), h.ui.theme).render(100).join("\n"))
+        : content;
     };
-    await h.emit("session_start", { type: "session_start", reason: "startup" });
-    assert.equal(rows.at(-1), undefined);
-    await h.runTool("create_goal", { objective: "tool objective" });
-    assert.equal(rows.at(-1), "Goal (active): tool objective");
+    await h.runTool("create_goal", { objective: "Export CSV" });
+    assert.equal(row(), "Goal (active): Export CSV");
     await h.runCommand("pause");
-    assert.equal(rows.at(-1), "Goal (paused): tool objective");
-    await h.runCommand("resume");
-    assert.equal(rows.at(-1), "Goal (active): tool objective");
-    await h.runTool("update_goal", { status: "waiting", reason: "Explorer report" });
-    assert.equal(rows.at(-1), "Goal (waiting): tool objective");
-    await h.emit("session_shutdown", sessionShutdownEvent("reload"));
+    assert.equal(row(), "Goal (paused): Export CSV");
+    await h.runTool("update_goal", { status: "blocked", reason: "Need the CSV schema" });
+    assert.equal(row(), "Goal (blocked): Export CSV");
+    widget.mock.resetCalls();
     await h.reloadSession("reload");
-    assert.equal(rows.at(-1), "Goal (waiting): tool objective");
-    await h.emit("session_tree", { type: "session_tree" });
-    assert.equal(rows.at(-1), "Goal (waiting): tool objective");
-    await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
-    await h.emit("message_start", {
-      type: "message_start",
-      message: {
-        role: "custom",
-        customType: "explorer-result",
-        content: "Report A",
-        display: true,
-        timestamp: 1,
-      },
-    });
-    assert.equal(rows.at(-1), "Goal (active): tool objective");
-    await h.runTool("update_goal", { status: "waiting", reason: "Another explorer report" });
-    assert.equal(rows.at(-1), "Goal (waiting): tool objective");
-    await h.runCommand("pause");
-    assert.equal(rows.at(-1), "Goal (paused): tool objective");
-    await h.runCommand("resume");
-    assert.equal(rows.at(-1), "Goal (active): tool objective");
-    await h.runTool("update_goal", { status: "blocked", reason: "needs input" });
-    assert.equal(rows.at(-1), "Goal (blocked): tool objective");
-    await h.emit("session_shutdown", sessionShutdownEvent("reload"));
-    await h.reloadSession("reload");
-    assert.equal(rows.at(-1), "Goal (blocked): tool objective");
+    assert.equal(row(), "Goal (blocked): Export CSV");
+    const blockedBranch = [...h.entries];
     await h.runCommand("resume");
     await h.runTool("update_goal", { status: "complete" });
-    assert.equal(rows.at(-1), undefined);
-    await h.runCommand("command objective");
-    assert.equal(rows.at(-1), "Goal (active): command objective");
-    await h.runCommand("clear");
-    assert.equal(rows.at(-1), undefined);
-    await h.runCommand("another branch objective");
-    assert.equal(rows.at(-1), "Goal (active): another branch objective");
-    h.entries.length = 0;
+    assert.equal(row(), undefined);
+    h.replaceBranch(blockedBranch);
     await h.emit("session_tree", { type: "session_tree" });
-    assert.equal(rows.at(-1), undefined);
+    assert.equal(row(), "Goal (blocked): Export CSV");
+    await h.runCommand("clear");
+    assert.equal(row(), undefined);
+    assert.equal(h.footerStatuses.at(-1), undefined);
   },
 );

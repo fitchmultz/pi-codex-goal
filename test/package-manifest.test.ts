@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { isRecord } from "../src/validation.ts";
 import { readFileSync } from "node:fs";
 import { test as nodeTest } from "node:test";
+import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
+
+import { isRecord } from "../src/validation.ts";
 
 const EXPECTED_CREATE_GOAL_COMPLETION_AUDIT_BLOCK = [
   "5. Completion audit",
@@ -10,48 +12,33 @@ const EXPECTED_CREATE_GOAL_COMPLETION_AUDIT_BLOCK = [
   '   - Phrases like "for the scope this is complete", "good enough", "out of scope", or "remaining tech debt" are not valid completion evidence unless the original user task explicitly allowed that limitation.',
 ].join("\n");
 
-function frontmatter(prompt: string): Record<string, string> {
-  const match = /^---\n(?<body>[\s\S]*?)\n---\n/.exec(prompt);
-  assert.ok(match?.groups, "prompt has frontmatter");
-  const { body } = match.groups;
-  assert.ok(body !== undefined && body.length > 0, "frontmatter is nonempty");
-
-  return Object.fromEntries(
-    body.split("\n").map((line) => {
-      const separator = line.indexOf(":");
-      assert.notEqual(separator, -1, `frontmatter line has key/value: ${line}`);
-      return [line.slice(0, separator), line.slice(separator + 1).trim()];
-    }),
-  );
-}
-
 nodeTest(
-  "package ships the TypeScript extension source plus create-goal prompt entrypoints",
+  "package manifest ships TypeScript extension and prompt entrypoints without OS restrictions",
   () => {
-    const packageJson: unknown = JSON.parse(readFileSync("package.json", "utf8"));
-    assert.ok(isRecord(packageJson));
-    const { pi, files } = packageJson;
+    const manifest: unknown = JSON.parse(readFileSync("package.json", "utf8"));
+    assert.ok(isRecord(manifest));
+    assert.equal(manifest["os"], undefined);
+
+    const { pi, files } = manifest;
     assert.ok(isRecord(pi));
-    const { extensions, prompts } = pi;
-    assert.deepEqual(extensions, ["./extensions"]);
+    assert.deepEqual(pi["extensions"], ["./extensions"]);
+    assert.deepEqual(pi["prompts"], ["./prompts"]);
     assert.ok(Array.isArray(files));
-    assert.ok(files.includes("extensions"));
-    assert.ok(files.includes("src"));
-    assert.ok(files.includes("prompts"));
-    assert.ok(Array.isArray(prompts));
-    assert.ok(prompts.includes("./prompts"));
+    for (const entry of ["extensions", "src", "prompts"]) {
+      assert.ok(files.includes(entry), `package.json files must include ${entry}`);
+    }
   },
 );
 
 nodeTest("create-goal prompt keeps package frontmatter and expected completion-audit text", () => {
   const prompt = readFileSync("prompts/create-goal.md", "utf8").replace(/\r\n/g, "\n");
-  const metadata = frontmatter(prompt);
+  const { frontmatter } = parseFrontmatter(prompt);
 
   assert.equal(
-    metadata["description"],
+    frontmatter["description"],
     "Convert a plain task into a strict evidence-based pi-codex goal and create it",
   );
-  assert.equal(metadata["argument-hint"], '"<task>"');
+  assert.equal(frontmatter["argument-hint"], "<task>");
   assert.match(prompt, /Turn the user task into exactly one durable pi-codex-goal objective/);
   assert.match(prompt, /pass `replace_existing: true`/);
   assert.match(
