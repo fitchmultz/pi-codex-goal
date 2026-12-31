@@ -190,8 +190,8 @@ function checkoutSource(
     "    steps:",
     `      - uses: ${action}@${"c".repeat(40)}`,
     "        with:",
-    `          repository: ${repository}`,
-    ...(ref === undefined ? [] : [`          ref: ${ref}`]),
+    `          Repository: ${repository}`,
+    ...(ref === undefined ? [] : [`          Ref: ${ref}`]),
   ].join("\n");
 }
 
@@ -229,7 +229,6 @@ nodeTest("shared reusable workflows and checkouts use one automation commit acro
   for (const ref of [
     "${{ needs.resolve.outputs.automation-ref }}",
     "${{ needs.plan.outputs.automation-ref }}",
-    "${{ inputs.automation-ref }}",
   ]) {
     assert.deepEqual(verifyWorkflowPins(sources(first, ref)), []);
   }
@@ -250,6 +249,76 @@ nodeTest("shared checkouts require an explicit automation ref", () => {
   assert.deepEqual(verifyPins(checkoutSource("main", "third-party/project")), []);
   assert.deepEqual(
     verifyPins(checkoutSource("main", "FitchMultz/.GitHub", "actions/checkout/other")),
+    [],
+  );
+});
+
+nodeTest("shared checkouts cannot use an optional workflow input as the automation ref", () => {
+  const source = [
+    "on:",
+    "  pull_request:",
+    "  workflow_call:",
+    "    inputs:",
+    "      automation-ref: { type: string, default: '' }",
+    checkoutSource("${{ inputs.automation-ref }}"),
+  ].join("\n");
+  assert.match(verifyPins(source).join("\n"), /:12: .*checkout ref.*required workflow_call input/);
+});
+
+nodeTest("reusable workflow caller inputs stay aligned with the shared automation commit", () => {
+  const current = "a".repeat(40);
+  const stale = "b".repeat(40);
+  const qualificationPath = ".github/workflows/release-qualification.yml";
+  const callee = [
+    "on:",
+    "  workflow_call:",
+    "    inputs:",
+    "      automation-ref: { required: true, type: string }",
+    checkoutSource("${{ inputs.automation-ref }}"),
+  ].join("\n");
+  const verifyCaller = (target: string, input: string, inputName = "automation-ref") =>
+    verifyWorkflowPins([
+      [
+        workflowPath,
+        [
+          "on:",
+          "  workflow_call:",
+          "    inputs: { automation-ref: { type: string, default: '' } }",
+          "jobs:",
+          `  plan: { uses: fitchmultz/.github/.github/workflows/plan.yml@${current} }`,
+          "  qualify:",
+          "    needs: plan",
+          `    uses: ${target}`,
+          "    with:",
+          `      ${inputName}: ${input}`,
+          "  other:",
+          `    steps: [{ uses: third-party/action@${current}, with: { automation-ref: main } }]`,
+          "  resolve:",
+          `    uses: fitchmultz/.github/.github/workflows/resolve-hosts.yml@${current}`,
+          "    with:",
+          "      automation-ref: ${{ inputs.automation-ref }}",
+        ].join("\n"),
+      ],
+      [qualificationPath, callee],
+    ]);
+  for (const target of [
+    `./${qualificationPath}`,
+    `FitchMultz/.GitHub/.github/workflows/qualify.yml@${current}`,
+  ]) {
+    assert.deepEqual(verifyCaller(target, `"${current}"`), []);
+    for (const name of ["automation-ref", "AUTOMATION-REF"]) {
+      const errors = verifyCaller(target, `"${stale}"`, name);
+      assert.equal(errors.length, 1, `${target} ${name}: ${errors.join("\n")}`);
+      assert.match(errors[0] ?? "", new RegExp(`:10: ${stale}`));
+    }
+    assert.deepEqual(verifyCaller(target, "${{ needs.plan.outputs.automation-ref }}"), []);
+    assert.match(
+      verifyCaller(target, "main").join("\n"),
+      /:10: .*automation-ref.*lowercase commit SHA/,
+    );
+  }
+  assert.deepEqual(
+    verifyCaller(`third-party/project/.github/workflows/qualify.yml@${current}`, "main"),
     [],
   );
 });
