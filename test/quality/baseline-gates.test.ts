@@ -179,27 +179,79 @@ nodeTest("workflow pin verification accepts local, commit SHA, and digest refere
   assert.deepEqual(verifyPins(source), []);
 });
 
-nodeTest("shared reusable workflows use one automation commit across files", () => {
+function checkoutSource(
+  ref: string | undefined,
+  repository = '"  FitchMultz/.GitHub  "',
+  action = "Actions/Checkout",
+): string {
+  return [
+    "jobs:",
+    "  test:",
+    "    steps:",
+    `      - uses: ${action}@${"c".repeat(40)}`,
+    "        with:",
+    `          repository: ${repository}`,
+    ...(ref === undefined ? [] : [`          ref: ${ref}`]),
+  ].join("\n");
+}
+
+nodeTest("shared reusable workflows and checkouts use one automation commit across files", () => {
   const versionPath = ".github/workflows/npm-version.yml";
   const releasePath = ".github/workflows/npm-release.yml";
   const first = "a".repeat(40);
   const second = "b".repeat(40);
-  const sources = (planSha: string) =>
+  const sources = (planSha: string, checkoutRef = first) =>
     [
       [
         versionPath,
-        `jobs: { bump: { uses: fitchmultz/.github/.github/workflows/bump.yml@${first} } }`,
+        [
+          "jobs:",
+          `  bump: { uses: FitchMultz/.GitHub/.github/workflows/bump.yml@${first} }`,
+          `  other: { uses: fitchmultz/.github/.github/Workflows/other.yml@${second} }`,
+        ].join("\n"),
       ],
       [
         releasePath,
         `jobs: { plan: { uses: fitchmultz/.github/.github/workflows/plan.yml@${planSha} } }`,
       ],
+      [workflowPath, checkoutSource(checkoutRef)],
     ] as const;
 
   assert.deepEqual(verifyWorkflowPins(sources(first)), []);
-  assert.deepEqual(verifyWorkflowPins(sources(second)), [
-    `Shared fitchmultz/.github workflows must use the same commit SHA:\n${versionPath}:1: ${first}\n${releasePath}:1: ${second}`,
+  const message =
+    "Shared fitchmultz/.github workflow and checkout refs must use the same commit SHA:";
+  assert.deepEqual(verifyWorkflowPins(sources(first, second)), [
+    `${message}\n${versionPath}:2: ${first}\n${releasePath}:1: ${first}\n${workflowPath}:7: ${second}`,
   ]);
+  assert.deepEqual(verifyWorkflowPins(sources(second)), [
+    `${message}\n${versionPath}:2: ${first}\n${releasePath}:1: ${second}\n${workflowPath}:7: ${first}`,
+  ]);
+  for (const ref of [
+    "${{ needs.resolve.outputs.automation-ref }}",
+    "${{ needs.plan.outputs.automation-ref }}",
+    "${{ inputs.automation-ref }}",
+  ]) {
+    assert.deepEqual(verifyWorkflowPins(sources(first, ref)), []);
+  }
+});
+
+nodeTest("shared checkouts require an explicit automation ref", () => {
+  for (const ref of [
+    undefined,
+    "main",
+    "a".repeat(39),
+    "A".repeat(40),
+    "${{ inputs.automation-ref || github.sha }}",
+  ]) {
+    const errors = verifyPins(checkoutSource(ref));
+    assert.equal(errors.length, 1, `ref ${String(ref)}: ${errors.join("\n")}`);
+    assert.match(errors[0] ?? "", /:[67]: .*ref.*40-char lowercase commit SHA/);
+  }
+  assert.deepEqual(verifyPins(checkoutSource("main", "third-party/project")), []);
+  assert.deepEqual(
+    verifyPins(checkoutSource("main", "FitchMultz/.GitHub", "actions/checkout/other")),
+    [],
+  );
 });
 
 nodeTest("workflow pin verification rejects mutable refs and unpinned container images", () => {
