@@ -10,8 +10,6 @@ import {
   fixture,
   oversizedImage,
   streamAssistantMessage,
-  waitForGoalCompletion,
-  waitForGoalStatus,
 } from "./support/native-fixture.ts";
 
 nodeTest(
@@ -67,7 +65,7 @@ nodeTest(
       fauxAssistantMessage("User image inspected."),
     ]);
     await h.session.prompt(literalPrompt, { images: [oversizedImage()] });
-    await waitForGoalStatus(h, "waiting");
+    await h.waitForGoalStatus("waiting");
     const promptDelivery = captured.get("KEEP_GENUINE_IMAGE_CAPTION");
     assert.ok(promptDelivery, "genuine prompt input must reach the provider");
     assert.ok(promptDelivery.text.startsWith(literalPrompt));
@@ -86,7 +84,7 @@ nodeTest(
       oversizedImage(),
       { type: "text", text: "KEEP_EXTENSION_IMAGE_CAPTION" },
     ]);
-    await waitForGoalCompletion(h);
+    await h.waitForGoalStatus("complete");
     const extensionDelivery = captured.get("KEEP_EXTENSION_IMAGE_CAPTION");
     assert.ok(extensionDelivery, "extension user message must reach the provider");
     assert.ok(extensionDelivery.text.startsWith(compactContinuationPrompt(saved)));
@@ -167,7 +165,7 @@ nodeTest(
       fauxAssistantMessage("Waiting for explorer beta."),
     ]);
     await h.session.prompt("/goal resume");
-    await waitForGoalStatus(h, "waiting");
+    await h.waitForGoalStatus("waiting");
 
     const first = h.session.sessionManager
       .getEntries()
@@ -206,7 +204,7 @@ nodeTest(
       },
       { triggerTurn: true },
     );
-    await waitForGoalCompletion(h);
+    await h.waitForGoalStatus("complete");
     const controls = h.session.sessionManager
       .getEntries()
       .filter(
@@ -259,7 +257,7 @@ nodeTest(
       });
     };
     await h.session.prompt("Work through the goal one step per turn.");
-    await waitForGoalCompletion(h);
+    await h.waitForGoalStatus("complete");
     assert.equal(
       requests.length,
       responses.length,

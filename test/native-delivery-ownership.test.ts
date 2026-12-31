@@ -7,12 +7,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
-import {
-  complete,
-  fixture,
-  oversizedImage,
-  waitForGoalCompletion,
-} from "./support/native-fixture.ts";
+import { complete, fixture, oversizedImage } from "./support/native-fixture.ts";
 
 for (const pauseBeforeRestore of [true, false]) {
   nodeTest(
@@ -79,7 +74,7 @@ for (const pauseBeforeRestore of [true, false]) {
           assert.equal(h.goal()?.status, "paused");
           assert.equal(requests, 1, "paused goal stays paused without hidden reactivation");
         } else {
-          await waitForGoalCompletion(h);
+          await h.waitForGoalStatus("complete");
           assert.equal(h.goal()?.status, "complete");
           assert.ok(
             providerContexts.some((context) => context.includes("<untrusted_objective>")),
@@ -276,7 +271,7 @@ for (const transition of ["clear", "replace"] as const) {
         held.resolve(undefined);
         await run;
         if (transition === "replace") {
-          await waitForGoalCompletion(h);
+          await h.waitForGoalStatus("complete");
         }
         await h.session.waitForIdle();
         assert.ok(

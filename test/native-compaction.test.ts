@@ -10,12 +10,7 @@ import { compactContinuationPrompt, continuationPrompt, escapeXmlText } from "..
 import { reconstructGoal, runtimeUsageEntry } from "../src/state.ts";
 import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
-import {
-  complete,
-  fixture,
-  resumeAndComplete,
-  waitForGoalCompletion,
-} from "./support/native-fixture.ts";
+import { complete, fixture, resumeAndComplete } from "./support/native-fixture.ts";
 
 for (const committed of [true, false]) {
   nodeTest(
@@ -91,7 +86,7 @@ for (const committed of [true, false]) {
         fauxAssistantMessage("Both receipts verified."),
       ]);
       await h.session.prompt("Check both receipts.");
-      await waitForGoalCompletion(h);
+      await h.waitForGoalStatus("complete");
 
       const compactions = h.session.sessionManager
         .getBranch()
@@ -191,7 +186,7 @@ nodeTest(
       fauxAssistantMessage("Old goal verified."),
     ]);
     await h.session.prompt("/goal resume");
-    await waitForGoalCompletion(h);
+    await h.waitForGoalStatus("complete");
     assert.equal(requests.length, 2);
     const refreshed = requests[0];
     assert.ok(refreshed);

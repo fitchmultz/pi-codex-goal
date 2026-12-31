@@ -4,6 +4,7 @@ import { test as nodeTest } from "node:test";
 import { isRecord } from "../src/validation.ts";
 import { userContentFromUnknown } from "./support/context-messages.ts";
 import {
+  assertContinuationQueued,
   assistantMessage,
   createRuntimeHarness,
   emitProviderContext,
@@ -17,7 +18,6 @@ import {
   userBeforeAgentStartEvent,
 } from "./support/runtime-harness.ts";
 import {
-  assertContinuationQueued,
   emitAgentEnd,
   emitTurnEnd,
   queueGoalCommand,

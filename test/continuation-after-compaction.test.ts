@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
 
 import {
+  assertContinuationQueued,
   assistantMessage,
   createRuntimeHarness,
   deliverQueuedMessage,
@@ -31,16 +32,11 @@ nodeTest(
 
     await harness.emit("session_compact", sessionCompactEvent());
 
-    const goal = harness.snapshot().goal;
-    assert.equal(goal?.status, "active");
+    assert.equal(harness.snapshot().goal?.status, "active");
     assert.equal(harness.sentMessages.length, 0);
 
     t.mock.timers.tick(1);
-    assert.equal(harness.sentMessages.length, 1);
-    assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-      kind: "continuation",
-      goalId: goal.goalId,
-    });
+    assertContinuationQueued(harness);
   },
 );
 
@@ -67,13 +63,7 @@ nodeTest("session compaction accelerates an existing idle retry after length sto
   await harness.emit("session_compact", sessionCompactEvent());
 
   t.mock.timers.tick(1);
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
+  assertContinuationQueued(harness);
 });
 
 nodeTest(
@@ -98,13 +88,7 @@ nodeTest(
       type: "agent_end",
       messages: [assistantMessage("stop", { input: 1, output: 1 })],
     });
-    const goal = harness.snapshot().goal;
-    assert.equal(goal?.status, "active");
-    assert.equal(harness.sentMessages.length, 1);
-    assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-      kind: "continuation",
-      goalId: goal.goalId,
-    });
+    assertContinuationQueued(harness);
   },
 );
 
@@ -125,13 +109,7 @@ nodeTest(
     }
 
     t.mock.timers.tick(1);
-    const goal = harness.snapshot().goal;
-    assert.equal(goal?.status, "active");
-    assert.equal(harness.sentMessages.length, 1);
-    assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-      kind: "continuation",
-      goalId: goal.goalId,
-    });
+    assertContinuationQueued(harness);
   },
 );
 

@@ -68,11 +68,3 @@ export async function emitAgentEnd(
     messages: [...messages],
   });
 }
-
-export function assertContinuationQueued(harness: RuntimeHarness, goalId: string): void {
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId,
-  });
-}

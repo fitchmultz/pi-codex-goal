@@ -123,7 +123,10 @@ interface HarnessOptions {
   contextWindow?: number;
 }
 
-type HarnessContext = ExtensionCommandContext & ExtensionToolContext;
+type HarnessContext = ExtensionCommandContext &
+  ExtensionToolContext & {
+    runInBackground: (customType: string, work: unknown) => never;
+  };
 
 export async function createRuntimeHarness(options: HarnessOptions = {}): Promise<RuntimeHarness> {
   const test = getTestContext();
@@ -206,6 +209,9 @@ export class RuntimeHarness {
     const native = runner.createCommandContext();
     this.context = {
       ...native,
+      runInBackground: () => {
+        throw new Error("Background work is not available in this harness.");
+      },
       tools: [],
       executeTool: () => {
         throw new Error("ctx.executeTool is not implemented in this test harness.");
@@ -585,4 +591,22 @@ async function emitAssistantTurn(
     type: "agent_end",
     messages: [message],
   });
+}
+
+export function assertContinuationQueued(harness: RuntimeHarness, goalId?: string): SentMessage {
+  let expectedGoalId = goalId;
+  if (expectedGoalId === undefined) {
+    const goal = harness.snapshot().goal;
+    assert.equal(goal?.status, "active");
+    expectedGoalId = goal.goalId;
+  }
+  assert.equal(harness.sentMessages.length, 1);
+  const [sent] = harness.sentMessages;
+  assert.ok(sent);
+  assert.equal(sent.message.customType, CUSTOM_ENTRY_TYPE);
+  assert.partialDeepStrictEqual(sent.message.details, {
+    kind: "continuation",
+    goalId: expectedGoalId,
+  });
+  return sent;
 }

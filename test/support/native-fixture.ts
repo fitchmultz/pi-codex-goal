@@ -13,7 +13,7 @@ import {
   fauxToolCall,
   type ImageContent,
   InMemoryCredentialStore,
-  type TextContent,
+  type UserMessage,
 } from "@earendil-works/pi-ai";
 import {
   type AgentSession,
@@ -34,6 +34,7 @@ export interface NativeFixture {
   session: AgentSession;
   faux: ReturnType<typeof fauxProvider>;
   goal: () => ThreadGoal | null;
+  waitForGoalStatus: (status: ThreadGoal["status"]) => Promise<void>;
 }
 
 export interface NativeFixtureOptions {
@@ -145,7 +146,12 @@ export async function fixture(
     runner.createToolContext("create", runner.createContext().signal),
   );
   const goal = () => reconstructGoal(session.sessionManager.getBranch()).goal;
-  return { session, faux, goal };
+  const waitForGoalStatus = async (status: ThreadGoal["status"]): Promise<void> => {
+    // A scheduled continuation is not necessarily admitted when prompt() first returns.
+    await t.waitFor(() => assert.equal(goal()?.status, status), { interval: 10, timeout: 5_000 });
+    await session.waitForIdle();
+  };
+  return { session, faux, goal, waitForGoalStatus };
 }
 
 export async function restoreSession(
@@ -231,39 +237,18 @@ export function streamAssistantMessage(
   return stream;
 }
 
-export function extractTextContent(
-  content: string | readonly (TextContent | ImageContent)[],
-): string {
+export function extractTextContent(content: UserMessage["content"]): string {
   return typeof content === "string"
     ? content
     : content
-        .filter((part): part is TextContent => part.type === "text")
+        .filter((part) => part.type === "text")
         .map((part) => part.text)
         .join("\n");
 }
 
-export async function waitForGoalStatus(
-  h: NativeFixture,
-  status: ThreadGoal["status"],
-): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  while (h.goal()?.status !== status) {
-    assert.ok(Date.now() < deadline, `the goal must reach ${status} via native execution`);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 10);
-    });
-  }
-  await h.session.waitForIdle();
-}
-
-export async function waitForGoalCompletion(h: NativeFixture): Promise<void> {
-  // A scheduled continuation is not necessarily admitted when prompt() first returns.
-  await waitForGoalStatus(h, "complete");
-}
-
 export async function resumeAndComplete(h: NativeFixture): Promise<void> {
   await h.session.prompt("/goal resume");
-  await waitForGoalCompletion(h);
+  await h.waitForGoalStatus("complete");
 }
 
 export function forkSnapshot(
@@ -275,32 +260,27 @@ export function forkSnapshot(
   return SessionManager.forkFrom(file, manager.getCwd(), join(manager.getSessionDir(), name));
 }
 
-let cachedOversizedPngBase64: string | undefined;
-
 export function oversizedImage(): ImageContent {
-  if (cachedOversizedPngBase64 === undefined) {
-    const width = 3000,
-      height = 8;
-    const header = Buffer.alloc(13);
-    header.writeUInt32BE(width, 0);
-    header.writeUInt32BE(height, 4);
-    header[8] = 8;
-    header[9] = 6;
-    const chunk = (name: string, data: Buffer) => {
-      const body = Buffer.concat([Buffer.from(name), data]),
-        size = Buffer.alloc(4),
-        checksum = Buffer.alloc(4);
-      size.writeUInt32BE(data.length);
-      checksum.writeUInt32BE(crc32(body));
-      return Buffer.concat([size, body, checksum]);
-    };
-    const png = Buffer.concat([
-      Buffer.from("89504e470d0a1a0a", "hex"),
-      chunk("IHDR", header),
-      chunk("IDAT", deflateSync(Buffer.alloc((1 + width * 4) * height))),
-      chunk("IEND", Buffer.alloc(0)),
-    ]);
-    cachedOversizedPngBase64 = png.toString("base64");
-  }
-  return { type: "image", mimeType: "image/png", data: cachedOversizedPngBase64 };
+  const width = 3000,
+    height = 8;
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 6;
+  const chunk = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name), data]),
+      size = Buffer.alloc(4),
+      checksum = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, checksum]);
+  };
+  const png = Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.alloc((1 + width * 4) * height))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  return { type: "image", mimeType: "image/png", data: png.toString("base64") };
 }

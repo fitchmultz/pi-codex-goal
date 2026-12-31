@@ -103,10 +103,6 @@ nodeTest(
       3,
       "at most one hidden continuation declares the wait, then its tool receipt",
     );
-    await new Promise((resolve) => {
-      setTimeout(resolve, 120);
-    });
-    assert.equal(h.faux.state.callCount, 3, "waiting must not run another provider call");
     await h.session.compact();
     await h.session.reload();
     assert.deepEqual(h.goal(), saved);

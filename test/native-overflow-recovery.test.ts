@@ -11,7 +11,6 @@ import {
   restoreSession,
   resumeAndComplete,
   streamAssistantMessage,
-  waitForGoalCompletion,
 } from "./support/native-fixture.ts";
 
 nodeTest(
@@ -96,7 +95,7 @@ nodeTest(
       );
     };
     await h.session.prompt("Perform the goal work.");
-    await waitForGoalCompletion(h);
+    await h.waitForGoalStatus("complete");
     assert.equal(
       requests,
       3,

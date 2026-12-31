@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
 
 import { CONTINUATION_RETRY_MS } from "../src/runtime-config.ts";
-import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import {
+  assertContinuationQueued,
   assistantMessage,
   createRuntimeHarness,
   deliverQueuedMessage,
@@ -41,15 +41,8 @@ nodeTest("completed turns count input plus output and continue active goals", as
     toolResults: [],
   });
 
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(goal.usage.tokensUsed, 42);
-  assert.equal(harness.sentMessages.length, 1);
-  assert.equal(harness.sentMessages[0]?.message.customType, CUSTOM_ENTRY_TYPE);
-  assert.partialDeepStrictEqual(harness.sentMessages[0].message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
+  assertContinuationQueued(harness);
+  assert.equal(harness.snapshot().goal?.usage.tokensUsed, 42);
 });
 
 nodeTest(
@@ -104,13 +97,7 @@ nodeTest("agent end waits for idle before continuing active goals", async (t) =>
   harness.setPendingMessages(false);
   t.mock.timers.tick(CONTINUATION_RETRY_MS);
 
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
+  assertContinuationQueued(harness);
 });
 
 nodeTest("completing a goal cancels a scheduled continuation before it is sent", async (t) => {
@@ -156,13 +143,7 @@ nodeTest("goal follow-up guard resets when custom-message continuations start", 
     messages: [assistantMessage("stop", { input: 5, output: 6 })],
   });
 
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
+  assertContinuationQueued(harness);
 });
 
 nodeTest("auto-queued continuations use the compact prompt", async () => {
@@ -271,12 +252,7 @@ async function queueHiddenContinuation(
 
   // command_start is not a hidden continuation; finishing it should queue one.
   await finishQueuedCustomRun(harness, commandStart, ["bash"]);
-  const continuation = harness.sentMessages[0];
-  assert.ok(continuation);
-  assert.partialDeepStrictEqual(continuation.message.details, {
-    kind: "continuation",
-    goalId: harness.snapshot().goal?.goalId,
-  });
+  const continuation = assertContinuationQueued(harness);
   harness.clearSentMessages();
   return continuation;
 }
@@ -306,13 +282,7 @@ nodeTest("hidden custom continuation with actionable tools still queues continua
 
   await finishQueuedCustomRun(harness, continuation, ["get_goal", "bash"]);
 
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
+  assertContinuationQueued(harness);
 });
 
 nodeTest("user-driven get_goal-only run stays active and can continue", async () => {
@@ -350,11 +320,5 @@ nodeTest("user-driven get_goal-only run stays active and can continue", async ()
   });
   await harness.emit("agent_end", { type: "agent_end", messages: [stopMessage] });
 
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
+  assertContinuationQueued(harness);
 });
