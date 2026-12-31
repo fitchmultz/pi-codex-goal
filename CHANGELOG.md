@@ -2,8 +2,27 @@
 
 ## Unreleased
 
+## 0.7.30 - 2026-12-31
+
+<!-- npm-release:unreleased:start -->
+
 - `/goal` reports oversized objectives before asking you to replace your current goal.
 - Clearing a goal, switching branches, or closing a session cancels pending confirmations. A late answer can no longer bring back a cleared goal.
+
+<!-- npm-release:unreleased:end -->
+
+- Allow all Node 24 installs without support guarantee (#186) ([51022d1](https://github.com/fitchmultz/pi-codex-goal/commit/51022d11481f24f2a10ce2da92b2c65ffa28b045))
+
+### What's Changed
+
+- Allow all Node 24 installs without support guarantee by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/186
+- chore: adopt FitchHub standards v1.8 / v6.4 / v1.6 by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/187
+- Close standards v1.8 audit gaps by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/188
+- Exit cleanly when the quality tool installer is interrupted by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/190
+- Restore the goal and completion audit after any committed compaction by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/191
+- Keep cleared goals cleared and qualify releases on one reviewed revision by @fitchmultz in https://github.com/fitchmultz/pi-codex-goal/pull/192
+
+**Full Changelog**: https://github.com/fitchmultz/pi-codex-goal/compare/v0.7.29...v0.7.30
 
 ## 0.7.29 - 2026-12-28
 
