@@ -2,7 +2,7 @@ import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-a
 
 import { continuationPrompt } from "./prompts.ts";
 import { goalDeliveryDetails, type GoalDeliveries } from "./goal-delivery.ts";
-import { reconstructGoal } from "./state.ts";
+import { goalIdBefore } from "./state.ts";
 import {
   recoveryPhaseBlocksContinuation,
   type GoalRecoveryMachineState,
@@ -66,6 +66,19 @@ function hasDeliveredObjectiveRefresh(entry: SessionEntry, goalId: string): bool
   );
 }
 
+type RefreshJournal = {
+  getBranch: (fromId?: string, options?: { images: "defer" }) => readonly SessionEntry[];
+};
+
+function needsCompactionRefresh(journal: RefreshJournal, goalId: string): boolean {
+  // Fitch Pi can defer archived media on this metadata scan. Official Pi ignores the extra argument.
+  const branch = journal.getBranch(undefined, { images: "defer" });
+  const index = branch.findLastIndex(
+    (entry) => entry.type === "compaction" || hasDeliveredObjectiveRefresh(entry, goalId),
+  );
+  return branch[index]?.type === "compaction" && goalIdBefore(branch, index) === goalId;
+}
+
 export function createContinuationScheduler(
   deps: ContinuationSchedulerDeps,
 ): ContinuationScheduler {
@@ -80,7 +93,7 @@ class ContinuationScheduler {
   }
 
   private continuationQueuedFor: string | null = null;
-  private fullGoalNeededFor: string | null = null;
+  private droppedGoalStartId: string | null = null;
   private continuationScheduledFor: string | null = null;
   private continuationScheduledDelayMs: number | null = null;
   private continuationTimer: ReturnType<typeof setTimeout> | null = null;
@@ -121,40 +134,27 @@ class ContinuationScheduler {
     this.continuationQueuedFor = goalId;
   };
 
-  requireFullGoal = (): void => {
-    this.fullGoalNeededFor = this.deps.getGoal()?.goalId ?? null;
+  noteDroppedGoalStart = (): void => {
+    this.droppedGoalStartId = this.deps.getGoal()?.goalId ?? null;
   };
 
-  restoreCompactionRefresh = (branch: readonly SessionEntry[]): void => {
-    const compactIndex = branch.findLastIndex((entry) => entry.type === "compaction");
-    this.fullGoalNeededFor =
-      compactIndex < 0
-        ? null
-        : (reconstructGoal(branch.slice(0, compactIndex)).goal?.goalId ?? null);
-    if (this.fullGoalNeededFor === null) {
-      return;
-    }
-    const goalId = this.fullGoalNeededFor;
-    if (
-      branch.slice(compactIndex + 1).some((entry) => hasDeliveredObjectiveRefresh(entry, goalId))
-    ) {
-      this.fullGoalNeededFor = null;
-    }
+  clearDroppedGoalStart = (): void => {
+    this.droppedGoalStartId = null;
   };
 
-  // Consume at delivery, not enqueue: compaction may occur with a continuation
-  // already queued, and a native retry must not discard the pending refresh.
-  fullPromptForDelivery = (goalId: string): string | null => {
+  // Decide at delivery from committed entries, not lifecycle events or boundary drafts:
+  // compaction may commit while a continuation is already queued.
+  fullPromptForDelivery = (goalId: string, journal: RefreshJournal): string | null => {
     const goal = this.deps.getGoal();
     if (
-      this.fullGoalNeededFor !== goalId ||
       !goal ||
       goal.goalId !== goalId ||
-      goal.status !== "active"
+      goal.status !== "active" ||
+      (this.droppedGoalStartId !== goalId && !needsCompactionRefresh(journal, goalId))
     ) {
       return null;
     }
-    this.fullGoalNeededFor = null;
+    this.clearDroppedGoalStart();
     return continuationPrompt(goal);
   };
 

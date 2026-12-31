@@ -15,6 +15,7 @@ import {
   clearEntry,
   createGoal,
   createThreadGoal,
+  goalIdBefore,
   goalWithLiveUsage,
   goalsEquivalent,
   hostOverflowCapResetEntry,
@@ -228,6 +229,32 @@ nodeTest("reconstructGoal follows branch-local set and clear entries", () => {
   ];
 
   assert.deepEqual(reconstructGoal(branch), { goal: null, hasGoal: false });
+});
+
+nodeTest("goal identity at a boundary agrees with validated replay of the same prefix", () => {
+  const first = createThreadGoal("First goal", null, 1);
+  const second = createThreadGoal("Second goal", null, 2);
+  const validSet = setEntry(second, "command", 2);
+  const validClear = clearEntry(first.goalId, "command", 2);
+  const entries = [
+    journalEntry(runtimeUsageEntry(first, 1)),
+    journalEntry(setEntry(first, "tool", 1)),
+    journalEntry(runtimeUsageEntry(second, 2)),
+    journalEntry({ ...validClear, version: 2 }),
+    journalEntry({ ...validSet, source: "unknown" }),
+    journalEntry({ ...validSet, goal: { ...second, status: "blocked" } }),
+    journalEntry(hostOverflowCapResetEntry(true, 2)),
+    journalEntry(validClear),
+    journalEntry(runtimeUsageEntry(first, 2)),
+    journalEntry(validSet),
+  ];
+  for (let before = 0; before <= entries.length; before += 1) {
+    assert.equal(
+      goalIdBefore(entries, before),
+      reconstructGoal(entries.slice(0, before)).goal?.goalId ?? null,
+      `boundary at journal offset ${before}`,
+    );
+  }
 });
 
 nodeTest("reconstructGoal ignores orphaned and stale compact usage entries", () => {

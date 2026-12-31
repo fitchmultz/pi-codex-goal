@@ -1,6 +1,7 @@
 import type {
   BeforeAgentStartEvent,
   ContextEvent,
+  ExtensionContext,
   ExtensionHandler,
   InputEvent,
   InputEventResult,
@@ -111,6 +112,7 @@ class InputContextEventHandlers {
     content: Extract<MessageEndEvent["message"], { role: "custom" }>["content"],
     original: string,
     goalId: string,
+    journal: ExtensionContext["sessionManager"],
   ): { content: typeof content; objectiveRefresh: boolean } {
     // Replace only our own prompt, preserving captions, images and native normalization notes.
     let index: number;
@@ -119,7 +121,8 @@ class InputContextEventHandlers {
     } else {
       index = content.findIndex((part) => part.type === "text" && part.text.includes(original));
     }
-    const fullPrompt = index < 0 ? null : this.deps.continuation.fullPromptForDelivery(goalId);
+    const fullPrompt =
+      index < 0 ? null : this.deps.continuation.fullPromptForDelivery(goalId, journal);
     if (fullPrompt === null) {
       return { content, objectiveRefresh: false };
     }
@@ -134,7 +137,7 @@ class InputContextEventHandlers {
     return { content: refreshed, objectiveRefresh: true };
   }
 
-  onMessageEnd = (async (event): Promise<MessageEndEventResult | undefined> => {
+  onMessageEnd = (async (event, ctx): Promise<MessageEndEventResult | undefined> => {
     const { message } = event;
     if (message.role !== "custom") {
       return undefined;
@@ -167,7 +170,12 @@ class InputContextEventHandlers {
     }
     const { content, objectiveRefresh } =
       details.kind === "continuation"
-        ? this.refreshContinuationContent(message.content, original, details.goalId)
+        ? this.refreshContinuationContent(
+            message.content,
+            original,
+            details.goalId,
+            ctx.sessionManager,
+          )
         : { content: message.content, objectiveRefresh: false };
     return {
       message: {

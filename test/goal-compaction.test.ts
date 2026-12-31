@@ -193,6 +193,20 @@ async function finalize(
   return message;
 }
 
+async function commitCompaction(
+  h: Awaited<ReturnType<typeof createRuntimeHarness>>,
+  options?: Parameters<typeof sessionCompactEvent>[0],
+) {
+  const event = sessionCompactEvent(options);
+  const compactionEntry = {
+    ...event.compactionEntry,
+    id: `compaction-${h.entries.length}`,
+    parentId: h.entries.at(-1)?.id ?? null,
+  };
+  h.entries.push(compactionEntry);
+  await h.emit(event.type, { ...event, compactionEntry });
+}
+
 nodeTest(
   "repeated compactions refresh the next actual continuation with current objective and usage exactly once",
   async () => {
@@ -202,8 +216,8 @@ nodeTest(
       token_budget: 500_000,
     });
     const queued = await queueAutomatic(h);
-    await h.emit("session_compact", sessionCompactEvent());
-    await h.emit("session_compact", sessionCompactEvent({ willRetry: true }));
+    await commitCompaction(h);
+    await commitCompaction(h, { willRetry: true });
     await h.emit("before_agent_start", userBeforeAgentStartEvent("Native retry"));
     await h.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
     await h.emit("turn_end", {
@@ -224,6 +238,16 @@ nodeTest(
     assert.match(queued.content, /Verify &lt;requirements&gt; &amp; preserve the exact objective/);
     assert.match(queued.content, /Tokens used: 6/);
     assert.match(queued.content, /Token budget: 500K \(500,000\)/);
+    h.entries.push({
+      type: "custom_message",
+      id: "delivered-refresh",
+      parentId: h.entries.at(-1)?.id ?? null,
+      timestamp: new Date(queued.timestamp).toISOString(),
+      content: queued.content,
+      customType: CUSTOM_ENTRY_TYPE,
+      details: queued.details,
+      display: false,
+    });
     const history = structuredClone(queued);
     assert.deepEqual(await h.emit("context", { type: "context", messages: [queued] }), [undefined]);
     assert.deepEqual(queued, history, "sent provider history is immutable");
@@ -250,7 +274,7 @@ for (const stopped of ["paused", "waiting", "blocked", "complete"] as const) {
     }
     const saved = h.snapshot().goal;
     h.clearSentMessages();
-    await h.emit("session_compact", sessionCompactEvent());
+    await commitCompaction(h);
     await finalize(h, queued);
     assert.partialDeepStrictEqual(queued.details, {
       kind: "stale_continuation",
@@ -269,7 +293,7 @@ nodeTest(
     await h.runTool("create_goal", { objective: "Resume after compaction" });
     const stale = await queueAutomatic(h);
     await h.runCommand("pause");
-    await h.emit("session_compact", sessionCompactEvent());
+    await commitCompaction(h);
     await h.runCommand("resume");
     const resume = h.sentMessages.at(-1);
     assert.ok(resume);
@@ -313,7 +337,7 @@ nodeTest(
       { type: "text", text: "Keep separate caption" },
     ];
     message.content = content;
-    await h.emit("session_compact", sessionCompactEvent());
+    await commitCompaction(h);
     await finalize(h, message);
     const currentGoal = h.snapshot().goal;
     assert.ok(currentGoal);
@@ -331,7 +355,7 @@ nodeTest(
     await h.runTool("create_goal", { objective: "Refresh only the matching delivery" });
     const transformed = await queueAutomatic(h);
     transformed.content = "Another extension replaced the entire prompt";
-    await h.emit("session_compact", sessionCompactEvent());
+    await commitCompaction(h);
     await finalize(h, transformed);
     assert.equal(transformed.content, "Another extension replaced the entire prompt");
     const valid = await queueAutomatic(h);
