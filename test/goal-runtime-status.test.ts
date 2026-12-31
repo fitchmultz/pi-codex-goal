@@ -295,11 +295,8 @@ nodeTest(
 
 nodeTest(
   "real command/tool transitions, reload and tree navigation refresh or clear the row",
-  async (t) => {
+  async () => {
     const h = await createRuntimeHarness({ theme: testTheme("dark") });
-    t.after(async () => {
-      await h.emit("session_shutdown", sessionShutdownEvent());
-    });
     const rows: Array<string | undefined> = [];
     h.ui.setWidget = (_key, content) => {
       if (typeof content === "function") {

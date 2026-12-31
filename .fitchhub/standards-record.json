@@ -1,44 +1,22 @@
 {
-  "$schema": "https://fitchhub.com/standards/agent-baseline/v1.8/waivers.schema.json",
+  "$schema": "https://fitchhub.com/standards/agent-baseline/v1.9/waivers.schema.json",
   "standards": [
     {
       "slug": "agent-baseline",
-      "version": "v1.8",
-      "url": "https://fitchhub.com/standards/agent-baseline/v1.8.md"
+      "version": "v1.9",
+      "url": "https://fitchhub.com/standards/agent-baseline/v1.9.md"
     },
     {
       "slug": "oxlint-oxfmt",
-      "version": "v6.4",
-      "url": "https://fitchhub.com/standards/oxlint-oxfmt/v6.4.md"
+      "version": "v6.5",
+      "url": "https://fitchhub.com/standards/oxlint-oxfmt/v6.5.md"
     },
     {
       "slug": "python",
-      "version": "v1.6",
-      "url": "https://fitchhub.com/standards/python/v1.6.md"
+      "version": "v1.6.2",
+      "url": "https://fitchhub.com/standards/python/v1.6.2.md"
     }
   ],
   "sizeOverrides": [],
-  "waivers": [
-    {
-      "id": "skip-lib-check-transitive-dts",
-      "rule": "oxlint-oxfmt/skip-lib-check",
-      "scope": "tsconfig.json",
-      "approvedBy": "standards-audit-primitives-update",
-      "approvedAt": "2026-12-30",
-      "expiresOn": "2027-06-30",
-      "reason": "Transitive dependency declarations fail tsc --noEmit --skipLibCheck false on Node-only types (@google/genai@3.6.1 references DOM globals RequestInfo and HeadersInit; @earendil-works/pi-coding-agent@1.12.0 references path.PlatformPath under @types/node@26.6.12). Zero maintained .d.ts files exist in this repository.",
-      "compensatingCheck": "scripts/quality-policy.ts rejects any maintained *.d.{ts,mts,cts} file unless covered by a dedicated skipLibCheck: false declaration project.",
-      "removalCommand": "test -x ./node_modules/.bin/tsc || exit 2; out=$(./node_modules/.bin/tsc --noEmit --skipLibCheck false --pretty false 2>&1); rc=$?; [ \"$rc\" -eq 0 ] && exit 0; [ \"$rc\" -eq 2 ] || exit 2; printf '%s\\n' \"$out\" | awk '/error TS/ { found = 1; if ($0 !~ /^node_modules\\//) outside = 1 } END { exit !(found && !outside) }' && exit 1; exit 2"
-    },
-    {
-      "id": "first-party-release-workflows-main",
-      "rule": "agent-baseline/section-8-sha-pin-secret-oidc-callers",
-      "scope": ".github/workflows",
-      "approvedBy": "standards-audit-primitives-update",
-      "approvedAt": "2026-12-30",
-      "expiresOn": "2027-06-30",
-      "reason": "Non-secret check callers in pi-compatibility.yml (resolve-hosts.yml@main, pi-compatibility.yml@main) are permitted directly by Baseline v1.8 §8. Secret-bearing/OIDC release callers in npm-version.yml and npm-release.yml are covered by this standing waiver to match workspace policy (pi-ecosystem/AGENTS.md) and fitchmultz/.github release-coverage.mjs automationRef parity while all third-party actions stay pinned to 40-char commit SHAs.",
-      "compensatingCheck": "scripts/lint-workflows.ts verifies 40-char commit SHA pinning on all external GitHub Actions, sha256 digest pinning on container images, and restricts @main strictly to first-party fitchmultz/.github/.github/workflows/*.yml callers; shared release workflows check out resolved job.workflow_sha / automationRef."
-    }
-  ]
+  "waivers": []
 }

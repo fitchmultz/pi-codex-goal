@@ -79,14 +79,19 @@ class DeliveryTracker implements GoalDeliveries {
   }
 
   private generation = randomUUID();
+  private generationController = new AbortController();
+  getGenerationSignal = (): AbortSignal => this.generationController.signal;
   private readonly pending = new Map<
     string,
     { details: ActiveGoalQueuedDetails; prompt: string; started: boolean }
   >();
 
   invalidate = (): void => {
+    const previous = this.generationController;
+    this.generationController = new AbortController();
     this.generation = randomUUID();
     this.pending.clear();
+    previous.abort();
   };
 
   send = (goal: ThreadGoal, kind: GoalDeliveryKind): void => {
@@ -168,6 +173,7 @@ class DeliveryTracker implements GoalDeliveries {
 }
 
 export interface GoalDeliveries {
+  getGenerationSignal: () => AbortSignal;
   send: (goal: ThreadGoal, kind: GoalDeliveryKind) => void;
   start: (details: GoalDeliveryDetails) => boolean;
   finish: (details: GoalDeliveryDetails) => string | null;

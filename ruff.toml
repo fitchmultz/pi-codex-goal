@@ -1,4 +1,5 @@
 src = [".", "scripts"]
+target-version = "py312"
 
 [lint]
 select = [
@@ -34,11 +35,11 @@ select = [
   "C402",
   "ANN",
 ]
-ignore = ["W191", "E501", "S311", "S606", "S607"]
+ignore = ["W191", "E501"]
 
 [lint.flake8-annotations]
 mypy-init-return = true
 
 [lint.per-file-ignores]
-"test/**" = ["S101", "ANN"]
-"scripts/delivery-ownership-pty.py" = ["T20"]
+# The CLI replaces the forked PTY child with the selected Node executable and prints its report.
+"scripts/delivery-ownership-pty.py" = ["S606", "T20"]

@@ -37,6 +37,13 @@ export const goalStatusSchema = Type.Union([
 ]);
 export type GoalStatus = Static<typeof goalStatusSchema>;
 
+export const UPDATE_GOAL_STATUSES = [
+  "complete",
+  "blocked",
+  "waiting",
+] as const satisfies readonly GoalStatus[];
+export type UpdateGoalStatus = (typeof UPDATE_GOAL_STATUSES)[number];
+
 const nonBlankStringSchema = Type.String({ pattern: "\\S" });
 export const threadGoalSchema = Type.Object({
   goalId: nonBlankStringSchema,

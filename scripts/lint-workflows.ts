@@ -19,11 +19,13 @@ const ROOT = resolve(import.meta.dirname, "..");
 const WORKFLOWS_DIR = ".github/workflows";
 const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/;
 const QUEUE_WORKFLOW = ".github/workflows/npm-version.yml";
-const QUEUE_MESSAGE_PREFIX = 'unexpected key "queue" for "concurrency" section';
+// actionlint 1.7.12 does not recognize GitHub's queue: max. Keep pending release runs.
+const QUEUE_MESSAGE =
+  'unexpected key "queue" for "concurrency" section. expected one of "cancel-in-progress", "group"';
 
-const FIRST_PARTY_WORKFLOW_MAIN_RE =
-  /^fitchmultz\/\.github\/\.github\/workflows\/[A-Za-z0-9._-]+\.yml@main$/;
 const COMMIT_SHA_PIN_RE = /^[^@\s]+@[0-9a-f]{40}$/;
+const SHARED_WORKFLOW_PIN_RE =
+  /^fitchmultz\/\.github\/\.github\/workflows\/[^/@\s]+@([0-9a-f]{40})$/i;
 const DOCKER_DIGEST_PIN_RE = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/;
 const IMAGE_DIGEST_PIN_RE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 const SHELL_EXT_RE = /\.(?:sh|bash)$/;
@@ -70,9 +72,6 @@ function validateUsesValue(
     }
     return `${filePath}:${String(lineNumber)}: docker uses "${value}" must be pinned to a @sha256:<64-hex> digest`;
   }
-  if (FIRST_PARTY_WORKFLOW_MAIN_RE.test(value)) {
-    return;
-  }
   if (COMMIT_SHA_PIN_RE.test(value)) {
     return;
   }
@@ -90,7 +89,13 @@ function validateImageValue(
   return `${filePath}:${String(lineNumber)}: container/service image "${value}" must be pinned to a @sha256:<64-hex> digest`;
 }
 
-export function verifyWorkflowPins(filePath: string, source: string): string[] {
+type SharedWorkflowPin = { readonly location: string; readonly sha: string };
+
+function verifyWorkflowFilePins(
+  filePath: string,
+  source: string,
+  sharedWorkflowPins: SharedWorkflowPin[],
+): string[] {
   const lineCounter = new LineCounter();
   const doc = parseDocument(source, { lineCounter, prettyErrors: false });
   if (doc.errors.length > 0) {
@@ -118,11 +123,19 @@ export function verifyWorkflowPins(filePath: string, source: string): string[] {
       }
     }
   };
+  const validateReusableWorkflow: typeof validateUsesValue = (path, line, value) => {
+    const error = validateUsesValue(path, line, value);
+    const sha = SHARED_WORKFLOW_PIN_RE.exec(value)?.[1];
+    if (error === undefined && sha !== undefined) {
+      sharedWorkflowPins.push({ location: `${path}:${String(line)}`, sha });
+    }
+    return error;
+  };
 
   const jobs = resolveAlias(mappingEntry(doc.contents, "jobs")?.value);
   for (const { value } of mappingEntries(jobs)) {
     const job = resolveAlias(value);
-    checkPin(mappingEntry(job, "uses"), validateUsesValue);
+    checkPin(mappingEntry(job, "uses"), validateReusableWorkflow);
 
     const container = mappingEntry(job, "container");
     const containerValue = resolveAlias(container?.value);
@@ -144,6 +157,21 @@ export function verifyWorkflowPins(filePath: string, source: string): string[] {
     }
   }
 
+  return errors;
+}
+
+export function verifyWorkflowPins(workflows: Iterable<readonly [string, string]>): string[] {
+  const sharedWorkflowPins: SharedWorkflowPin[] = [];
+  const errors: string[] = [];
+  for (const [path, source] of workflows) {
+    errors.push(...verifyWorkflowFilePins(path, source, sharedWorkflowPins));
+  }
+  if (new Set(sharedWorkflowPins.map(({ sha }) => sha)).size > 1) {
+    const locations = sharedWorkflowPins.map(({ location, sha }) => `${location}: ${sha}`);
+    errors.push(
+      `Shared fitchmultz/.github workflows must use the same commit SHA:\n${locations.join("\n")}`,
+    );
+  }
   return errors;
 }
 
@@ -226,7 +254,7 @@ function isAllowedQueueDiagnostic(
     diagnostic.filepath === QUEUE_WORKFLOW &&
     diagnostic.line === allowedQueueLine &&
     diagnostic.kind === "syntax-check" &&
-    diagnostic.message.startsWith(QUEUE_MESSAGE_PREFIX)
+    diagnostic.message === QUEUE_MESSAGE
   );
 }
 
@@ -259,38 +287,27 @@ export function discoverWorkflows(repoFiles: readonly string[]): string[] {
   return repoFiles.filter((entry) => WORKFLOW_FILE_RE.test(entry));
 }
 
-export function isShellShebang(firstLine: string): boolean {
-  return SHELL_SHEBANG_RE.test(firstLine);
-}
-
-function readFirstLine(fullPath: string): string {
+function hasShellShebang(fullPath: string): boolean {
   const buffer = Buffer.alloc(256);
   const fd = openSync(fullPath, "r");
   try {
     const bytesRead = readSync(fd, buffer, 0, buffer.length, 0);
+    if (bytesRead < 2 || buffer[0] !== 0x23 || buffer[1] !== 0x21) {
+      return false;
+    }
     const chunk = buffer.toString("utf8", 0, bytesRead);
     const newlineIndex = chunk.indexOf("\n");
-    const rawLine = newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex);
-    return rawLine.replace(/\r$/, "");
+    const firstLine = newlineIndex === -1 ? chunk : chunk.slice(0, newlineIndex);
+    return SHELL_SHEBANG_RE.test(firstLine.replace(/\r$/, ""));
   } finally {
     closeSync(fd);
   }
 }
 
 export function discoverShellScripts(root: string, repoFiles: readonly string[]): string[] {
-  const scripts: string[] = [];
-  for (const filePath of repoFiles) {
-    if (SHELL_EXT_RE.test(filePath)) {
-      scripts.push(filePath);
-      continue;
-    }
-    const slashIndex = filePath.lastIndexOf("/");
-    const baseName = slashIndex === -1 ? filePath : filePath.slice(slashIndex + 1);
-    if (!baseName.includes(".") && isShellShebang(readFirstLine(join(root, filePath)))) {
-      scripts.push(filePath);
-    }
-  }
-  return scripts;
+  return repoFiles.filter(
+    (filePath) => SHELL_EXT_RE.test(filePath) || hasShellShebang(join(root, filePath)),
+  );
 }
 
 function runActionlint(root: string, workflows: readonly string[]): boolean {
@@ -368,10 +385,9 @@ export function lintWorkflows(root: string): void {
 
   const actionlintOk = runActionlint(root, workflows);
 
-  const pinErrors: string[] = [];
-  for (const workflow of workflows) {
-    pinErrors.push(...verifyWorkflowPins(workflow, readFileSync(join(root, workflow), "utf8")));
-  }
+  const pinErrors = verifyWorkflowPins(
+    workflows.map((workflow) => [workflow, readFileSync(join(root, workflow), "utf8")]),
+  );
   for (const pinError of pinErrors) {
     console.error(pinError);
   }

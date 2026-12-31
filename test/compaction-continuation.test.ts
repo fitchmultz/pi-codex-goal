@@ -92,14 +92,22 @@ nodeTest(
     harness.sentMessages.push = () => {
       throw new Error("delivery failed");
     };
+    const append = harness.entries.push;
     harness.entries.push = () => {
       throw new Error("\x1b[31mdisk full\x1b[0m");
     };
-    t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    try {
+      t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    } finally {
+      harness.entries.push = append;
+    }
     assert.deepEqual(notices, ["Could not save the paused goal: disk full"]);
     assert.match(harness.footerStatuses.at(-1) ?? "", /delivery failed.*\/goal resume/);
     await harness.runCommand("");
     assert.match(notices.at(-1) ?? "", /Status: paused/);
+    assert.equal(harness.snapshot().goal?.status, "active");
+    await harness.shutdown("quit");
+    assert.equal(harness.snapshot().goal?.status, "paused");
   },
 );
 

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -32,6 +32,14 @@ export interface NativeFixture {
   goal: () => ThreadGoal | null;
 }
 
+export function deferSessionShutdown(teardown: AsyncDisposableStack, session: AgentSession): void {
+  teardown.defer(() => session.dispose());
+  teardown.defer(async () => {
+    await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+  });
+  teardown.defer(() => session.abort());
+}
+
 export async function fixture(
   t: TestContext,
   recover = false,
@@ -40,7 +48,9 @@ export async function fixture(
   consumerFirst = false,
   objective = "Verify native lifecycle",
 ): Promise<NativeFixture> {
-  const root = mkdtempSync(join(tmpdir(), "goal-native-"));
+  const teardown = new AsyncDisposableStack();
+  t.after(() => teardown.disposeAsync());
+  const { path: root } = teardown.use(mkdtempDisposableSync(join(tmpdir(), "goal-native-")));
   const cwd = join(root, "project"),
     agentDir = join(root, "agent");
   mkdirSync(cwd);
@@ -54,6 +64,7 @@ export async function fixture(
     allowModelNetwork: false,
     refreshOnCreate: false,
   });
+  teardown.defer(() => modelRuntime.dispose());
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: recover, keepRecentTokens: 1 },
     retry: { enabled: false },
@@ -101,12 +112,7 @@ export async function fixture(
     sessionManager: SessionManager.create(cwd, join(root, "sessions")),
     noTools: "builtin",
   });
-  t.after(async () => {
-    await session.abort();
-    await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
-    session.dispose();
-    rmSync(root, { recursive: true, force: true });
-  });
+  deferSessionShutdown(teardown, session);
   await session.bindExtensions({
     mode: "print",
     onError(error) {

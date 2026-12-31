@@ -18,13 +18,14 @@ import { recoveryPausedAttentionMessage } from "./recovery.ts";
 import { goalWithLiveUsage, updateGoalStatus } from "./state.ts";
 import { terminalText } from "./terminal-text.ts";
 import { registerGoalTools } from "./tools.ts";
-import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
+import type { GoalEntrySource, GoalResult, ThreadGoal, UpdateGoalStatus } from "./types.ts";
 
 function timerErrorMessage(error: unknown): string {
   return terminalText(error instanceof Error ? error.message : String(error));
 }
 
 export interface GoalRuntimeController extends GoalRuntimeEventHandlers {
+  getGenerationSignal: () => AbortSignal;
   getGoalForDisplay: () => ThreadGoal | null;
   queueGoalTurn: (goal: ThreadGoal, kind: GoalDeliveryKind, ctx: StatusContext) => GoalResult;
   setGoal: (goal: ThreadGoal, source: GoalEntrySource, ctx: StatusContext) => void;
@@ -32,7 +33,7 @@ export interface GoalRuntimeController extends GoalRuntimeEventHandlers {
   updateGoal: (
     ctx: ExtensionContext,
     toolCallId: string,
-    status: "complete" | "blocked" | "waiting",
+    status: UpdateGoalStatus,
     reason?: string,
   ) => GoalResult;
   cancelProviderLimitAutoResume: (goalId: string, ctx: StatusContext) => void;
@@ -46,6 +47,7 @@ export interface GoalRuntimeController extends GoalRuntimeEventHandlers {
 export function createGoalRuntimeController(pi: ExtensionAPI): GoalRuntimeController {
   const controller = new RuntimeController(pi);
   return {
+    getGenerationSignal: controller.getGenerationSignal,
     getGoalForDisplay: controller.getGoalForDisplay,
     queueGoalTurn: controller.queueGoalTurn,
     setGoal: controller.setGoal,
@@ -153,6 +155,8 @@ class RuntimeController {
   private readonly resetErrorRecovery = (): void => {
     this.runtimeState.recoveryState.resetRecoveryMachine();
   };
+
+  getGenerationSignal = (): AbortSignal => this.deliveries.getGenerationSignal();
 
   getGoalForDisplay: () => ThreadGoal | null = () =>
     goalWithLiveUsage(
@@ -291,7 +295,7 @@ class RuntimeController {
   updateGoal = (
     ctx: ExtensionContext,
     toolCallId: string,
-    status: "complete" | "blocked" | "waiting",
+    status: UpdateGoalStatus,
     reason?: string,
   ): GoalResult => {
     const goal = this.stateController.getGoal();
@@ -353,6 +357,7 @@ export function registerGoalRuntimeController(pi: ExtensionAPI): void {
     updateGoal: controller.updateGoal,
   });
   registerGoalCommand(pi, {
+    getGenerationSignal: controller.getGenerationSignal,
     getGoal: controller.getGoalForDisplay,
     queueGoalTurn: controller.queueGoalTurn,
     setGoal: controller.setGoal,

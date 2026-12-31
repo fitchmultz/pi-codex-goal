@@ -4,11 +4,12 @@ import { copyTextToClipboard, type ClipboardCopyResult } from "./clipboard.ts";
 import { formatGoalSummary } from "./format.ts";
 import type { StatusContext } from "./goal-runtime-status.ts";
 import type { GoalDeliveryKind } from "./goal-delivery.ts";
-import { canResumeGoal, replaceGoal, updateGoalStatus } from "./state.ts";
+import { canResumeGoal, createThreadGoal, updateGoalStatus, validateObjective } from "./state.ts";
 import { terminalText } from "./terminal-text.ts";
 import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
 
 export interface CommandHost {
+  getGenerationSignal: () => AbortSignal;
   getGoal: () => ThreadGoal | null;
   setGoal: (goal: ThreadGoal, source: GoalEntrySource, ctx: GoalCommandContext) => void;
   clearGoal: (source: GoalEntrySource, ctx: GoalCommandContext) => void;
@@ -89,28 +90,35 @@ async function setGoalObjective(
   ctx: GoalCommandContext,
 ): Promise<void> {
   const current = host.getGoal();
-  if (current && current.status !== "complete") {
-    if (!ctx.hasUI) {
-      ctx.ui.notify("Clear the existing goal before replacing it.", "error");
-      return;
-    }
+  const replacing = current !== null && current.status !== "complete";
+  if (replacing && !ctx.hasUI) {
+    ctx.ui.notify("Clear the existing goal before replacing it.", "error");
+    return;
+  }
+  const objectiveError = validateObjective(objective);
+  if (objectiveError !== null) {
+    ctx.ui.notify(objectiveError, "error");
+    return;
+  }
+  if (replacing) {
+    const signal = host.getGenerationSignal();
     const shouldReplace = await ctx.ui.confirm(
       "Replace goal?",
       `Current goal:\n${terminalText(current.objective)}\n\nNew goal:\n${terminalText(objective)}`,
+      { signal },
     );
+    if (signal.aborted) {
+      return;
+    }
     if (!shouldReplace) {
       ctx.ui.notify("Goal unchanged.");
       return;
     }
   }
-  const result = replaceGoal(objective);
-  if (!result.ok || !result.goal) {
-    ctx.ui.notify(result.message, "error");
-    return;
-  }
-  host.setGoal(result.goal, "command", ctx);
-  const queued = host.queueGoalTurn(result.goal, "command_start", ctx);
-  ctx.ui.notify(queued.ok ? result.message : queued.message, queued.ok ? undefined : "warning");
+  const goal = createThreadGoal(objective);
+  host.setGoal(goal, "command", ctx);
+  const queued = host.queueGoalTurn(goal, "command_start", ctx);
+  ctx.ui.notify(queued.ok ? "Goal set." : queued.message, queued.ok ? undefined : "warning");
 }
 
 export async function handleGoalCommand(

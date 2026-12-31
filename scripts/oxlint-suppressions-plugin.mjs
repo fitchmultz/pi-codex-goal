@@ -11,20 +11,50 @@ const SELF_TARGETS = Object.freeze(
     "*",
   ]),
 );
-const JS_FILE = /\.[cm]?jsx?$/i;
-const NO_CHECK = /(?:^|[\r\n])[\s/*]*@ts-nocheck/i;
-const JS_LINE_ESCAPE = /(?:^|[\r\n])[\s/*]*@ts-(?:ignore|expect-error)/;
+const JS_FILE = /\.[cm]?jsx?$/iu;
+const NO_CHECK = /^\/?[^\S\r\n\u2028\u2029]*@ts-nocheck(?![a-z-])/iu;
+const NATIVE_NO_CHECK = /^[^\S\r\n\u2028\u2029\uFEFF]*@ts-nocheck/u;
+const LINE_ESCAPE = /^(\/*[^\S\r\n\u2028\u2029]*)@ts-(?:ignore|expect-error)/u;
+const BLOCK_ESCAPE = /^([\s/*]*)@ts-(?:ignore|expect-error)/u;
+const LINE_BREAK = /[\r\n\u2028\u2029]/u;
+const UNICODE_BLOCK_ESCAPE =
+  /[\u2028\u2029][^\S\r\n\u2028\u2029]*[/*]*[^\S\r\n\u2028\u2029]*@ts-(?:ignore|expect-error)[^\r\n\u2028\u2029]*$/u;
+
+/**
+ * @param {import("@oxlint/plugins").Comment} comment
+ * @param {boolean} js
+ * @returns {boolean}
+ */
+function hasLineEscape(comment, js) {
+  const line = comment.type === "Line";
+  if (!line && UNICODE_BLOCK_ESCAPE.test(comment.value)) {
+    return true;
+  }
+  const pattern = line ? LINE_ESCAPE : BLOCK_ESCAPE;
+  const lines = line ? [comment.value] : comment.value.split(LINE_BREAK);
+  return lines.some((text) => {
+    const prefix = pattern.exec(text)?.[1];
+    return prefix !== undefined && (js || prefix.includes("\uFEFF"));
+  });
+}
 
 /**
  * @param {import("@oxlint/plugins").Context} context
  * @returns {void}
  */
 function checkCompilerComments(context) {
-  // TypeScript recognizes mixed-case file pragmas. Native ban-ts-comment
-  // matches lowercase only and does not run on checked JavaScript.
+  // Native ban-ts-comment handles ordinary TypeScript directives and test
+  // descriptions. It misses mixed-case and triple-slash file pragmas, U+FEFF
+  // prefixes, Unicode line breaks in blocks, and checked JavaScript directives.
   const js = JS_FILE.test(context.filename);
+  const firstStatement = context.sourceCode.ast.body[0];
   for (const comment of context.sourceCode.getAllComments()) {
-    if (NO_CHECK.test(comment.value) || (js && JS_LINE_ESCAPE.test(comment.value))) {
+    const missedFilePragma =
+      comment.type === "Line" &&
+      (firstStatement === undefined || comment.range[0] < firstStatement.range[0]) &&
+      NO_CHECK.test(comment.value) &&
+      (js || !NATIVE_NO_CHECK.test(comment.value));
+    if (missedFilePragma || hasLineEscape(comment, js)) {
       context.report({
         node: comment,
         message: "TypeScript suppression comments are forbidden here.",

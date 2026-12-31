@@ -12,9 +12,13 @@ This package follows the [Agentic Engineering Baseline](https://fitchhub.com/sta
 - [tools/check-size.sh](../tools/check-size.sh) checks the baseline file byte and line ceilings. [tools/check-waivers.mjs](../tools/check-waivers.mjs) validates the standards record against its schema, checks scope and expiry, and runs the waiver removal probes in CI.
 - [scripts/lint-workflows.ts](../scripts/lint-workflows.ts) runs `actionlint` with ShellCheck for workflows and standalone ShellCheck for tracked shell scripts. Its narrow tool-lag tolerance covers only the `actionlint` diagnostic for the top-level `concurrency.queue: max` entry in [npm-version.yml](../.github/workflows/npm-version.yml).
 
-## Standing waivers
+## Host declaration checks
 
-- `skip-lib-check-transitive-dts`: `tsconfig.json` keeps `skipLibCheck: true` because `tsc --noEmit --skipLibCheck false` fails on transitive declarations in this Node-only project. `@google/genai` references the unavailable DOM types `RequestInfo` and `HeadersInit`, and `@earendil-works/pi-coding-agent` references `path.PlatformPath` under `@types/node` 26. The quality policy enforces zero repository-owned declaration files.
-- `first-party-release-workflows-main`: Non-secret check callers in [pi-compatibility.yml](../.github/workflows/pi-compatibility.yml) (`resolve-hosts.yml@main` and `pi-compatibility.yml@main`) are permitted directly by Baseline v1.8 §8. This standing waiver covers the secret-bearing/OIDC `fitchmultz/.github` reusable workflow callers in [npm-version.yml](../.github/workflows/npm-version.yml) and [npm-release.yml](../.github/workflows/npm-release.yml) on `@main` to match the fleet release policy and `release-coverage.mjs`'s `automationRef`. The workflow checker limits `@main` to first-party `fitchmultz/.github/.github/workflows/*.yml` reusable workflows, requires full 40-character commit SHA pins for external GitHub Actions, and requires digest pins for container images.
+Pi loads the extension from TypeScript source. The [host project](../tsconfig.json) uses Pi's extension view of `pi-ai` for `StringEnum`. Fitch Pi qualification runs with `--skipLibCheck false`. The default development install and Official Pi lane use `skipLibCheck: true` for two upstream declaration conflicts. Adding DOM globals would misrepresent the Node runtime:
 
-There are no size overrides (`sizeOverrides: []`), inline lint suppressions, or bulk suppression baselines.
+- `@earendil-works/pi-coding-agent/dist/core/tools/find.d.ts` references `path.PlatformPath`, absent from Node 26 types (TS2694).
+- [`@google/genai/dist/node/node.d.ts`](https://github.com/googleapis/js-genai/issues/2312) references `RequestInfo` (TS2552) and `HeadersInit` (TS2304).
+
+On SDK review or update, run `npm run typecheck -- --skipLibCheck false` against each host. Remove the setting when the conflicts clear. CI checks all maintained TypeScript and JavaScript, rejects any owned declaration without a separate strict project, and exercises the packed extension on both hosts. The package publishes no declarations.
+
+There are no standing waivers, size overrides, inline suppressions, or bulk suppression baselines.

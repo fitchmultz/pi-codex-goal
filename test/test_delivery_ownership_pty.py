@@ -22,8 +22,8 @@ def _load_probe_module() -> ModuleType:
     if existing is not None:
         return existing
     spec = importlib.util.spec_from_file_location(module_name, SCRIPT_PATH)
-    assert spec is not None
-    assert spec.loader is not None
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load probe script from {SCRIPT_PATH}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
@@ -34,7 +34,7 @@ probe = _load_probe_module()
 
 
 class TraceAndJournalIngressTest(unittest.TestCase):
-    def test_parse_trace_event_variants(self):
+    def test_parse_trace_event_variants(self) -> None:
         source = Path("events.jsonl")
         self.assertEqual(
             probe.parse_trace_event(b'{"type": "ready"}', source),
@@ -62,7 +62,7 @@ class TraceAndJournalIngressTest(unittest.TestCase):
             probe.OtherTraceEvent(event_type="input"),
         )
 
-    def test_parse_trace_event_rejects_malformed_records(self):
+    def test_parse_trace_event_rejects_malformed_records(self) -> None:
         source = Path("events.jsonl")
         invalid_lines = [
             b"{not-json",
@@ -77,7 +77,7 @@ class TraceAndJournalIngressTest(unittest.TestCase):
             with self.subTest(line=line), self.assertRaises(ValueError):
                 probe.parse_trace_event(line, source)
 
-    def test_parse_journal_entry_variants_and_errors(self):
+    def test_parse_journal_entry_variants_and_errors(self) -> None:
         source = Path("session.jsonl")
         self.assertIsNone(
             probe.parse_journal_entry('{"type": "session", "id": "1"}', source)
@@ -100,7 +100,7 @@ class TraceAndJournalIngressTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             probe.parse_journal_entry('{"type": "message"}', source)
 
-    def test_trace_reader_incremental_partial_and_truncation_reset(self):
+    def test_trace_reader_incremental_partial_and_truncation_reset(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             trace_path = Path(tmp) / "events.jsonl"
             reader = probe.TraceReader(trace_path)
@@ -122,7 +122,7 @@ class TraceAndJournalIngressTest(unittest.TestCase):
             trace_path.write_bytes(b'{"type": "settled"}\n')
             self.assertEqual(reader.all(), [probe.SettledEvent()])
 
-    def test_trace_reader_read_new_is_atomic_on_malformed_json(self):
+    def test_trace_reader_read_new_is_atomic_on_malformed_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             trace_path = Path(tmp) / "events.jsonl"
             reader = probe.TraceReader(trace_path)
@@ -166,7 +166,7 @@ class CliValidationAndSignalTest(unittest.TestCase):
         output = root / "out"
         return node, host, source, output
 
-    def test_help_documents_all_cli_options(self):
+    def test_help_documents_all_cli_options(self) -> None:
         stdout = io.StringIO()
         stderr = io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -184,7 +184,7 @@ class CliValidationAndSignalTest(unittest.TestCase):
         ):
             self.assertIn(option, help_text)
 
-    def test_invalid_paths_return_exit_2_without_traceback_or_stdout(self):
+    def test_invalid_paths_return_exit_2_without_traceback_or_stdout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             node, host, source, output = self._create_valid_inputs(root)
@@ -264,7 +264,7 @@ class CliValidationAndSignalTest(unittest.TestCase):
 
     def test_probe_session_close_reaps_process_group_writes_evidence_and_restores_signals(
         self,
-    ):
+    ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             session = probe.ProbeSession(
@@ -300,7 +300,7 @@ class CliValidationAndSignalTest(unittest.TestCase):
             )
             self.assertEqual((out / "terminal.ansi").read_bytes(), b"captured-bytes")
 
-    def test_probe_session_close_masks_sigint_across_teardown(self):
+    def test_probe_session_close_masks_sigint_across_teardown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             session = probe.ProbeSession(
@@ -351,7 +351,7 @@ class CliValidationAndSignalTest(unittest.TestCase):
             )
             self.assertEqual((out / "terminal.ansi").read_bytes(), b"teardown-bytes")
 
-    def test_main_signal_exit_codes(self):
+    def test_main_signal_exit_codes(self) -> None:
         cases = [
             (KeyboardInterrupt(), 130),
             (probe.SignalInterruptedError(int(signal.SIGTERM)), 143),

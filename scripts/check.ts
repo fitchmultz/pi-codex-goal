@@ -66,7 +66,12 @@ function isEsrch(error: unknown): boolean {
 
 function runCheck(name: string, npm: string, liveChildren: Set<ChildProcess>): Promise<number> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [npm, "run", name], { stdio: "inherit" });
+    const args = [npm, "run", name];
+    // Only Official Pi still has incompatible Node declarations. Check the selected fork in full.
+    if (name === "typecheck" && process.env["PI_COMPAT_HOST"] === "fork") {
+      args.push("--", "--skipLibCheck", "false");
+    }
+    const child = spawn(process.execPath, args, { stdio: "inherit" });
     liveChildren.add(child);
     let settled = false;
     const finish = (code: number) => {

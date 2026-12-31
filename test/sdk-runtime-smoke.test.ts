@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test as nodeTest, type TestContext } from "node:test";
@@ -24,24 +24,25 @@ import { CONTINUATION_RETRY_MS } from "../src/runtime-config.ts";
 import { reconstructGoal } from "../src/state.ts";
 import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
-
-const sharedModelRuntime = await ModelRuntime.create({
-  allowModelNetwork: false,
-  credentials: new InMemoryCredentialStore(),
-  modelsPath: null,
-  refreshOnCreate: false,
-});
-sharedModelRuntime.registerProvider("sdk-smoke", { apiKey: "test" });
+import { deferSessionShutdown } from "./support/native-fixture.ts";
 
 async function createIsolatedSession(t: TestContext, modelId: string): Promise<AgentSession> {
-  const root = mkdtempSync(join(tmpdir(), "pi-goal-sdk-"));
+  const teardown = new AsyncDisposableStack();
+  t.after(() => teardown.disposeAsync());
+  const { path: root } = teardown.use(mkdtempDisposableSync(join(tmpdir(), "pi-goal-sdk-")));
   const cwd = join(root, "project");
   const agentDir = join(root, "agent");
   mkdirSync(cwd);
   mkdirSync(agentDir);
-  t.after(() => {
-    rmSync(root, { recursive: true, force: true });
+
+  const modelRuntime = await ModelRuntime.create({
+    allowModelNetwork: false,
+    credentials: new InMemoryCredentialStore(),
+    modelsPath: null,
+    refreshOnCreate: false,
   });
+  teardown.defer(() => modelRuntime.dispose());
+  modelRuntime.registerProvider("sdk-smoke", { apiKey: "test" });
 
   const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false } });
   const loader = new DefaultResourceLoader({
@@ -72,15 +73,13 @@ async function createIsolatedSession(t: TestContext, modelId: string): Promise<A
       contextWindow: 1_000_000,
       maxTokens: 1_000,
     },
-    modelRuntime: sharedModelRuntime,
+    modelRuntime,
     noTools: "builtin",
     resourceLoader: loader,
     sessionManager: SessionManager.inMemory(cwd),
     settingsManager,
   });
-  t.after(() => {
-    session.dispose();
-  });
+  deferSessionShutdown(teardown, session);
   return session;
 }
 

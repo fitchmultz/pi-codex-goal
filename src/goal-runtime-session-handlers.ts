@@ -117,10 +117,15 @@ class SessionEventHandlers {
     const goal = this.deps.stateController.getGoal();
     const pausedGoal = goal?.status === "paused" ? goal : null;
     if (event.reason === "resume" && pausedGoal && ctx.hasUI) {
+      const signal = this.deps.deliveries.getGenerationSignal();
       const shouldResume = await ctx.ui.confirm(
         "Resume paused goal?",
         `Goal: ${terminalText(pausedGoal.objective)}`,
+        { signal },
       );
+      if (signal.aborted) {
+        return;
+      }
       if (shouldResume) {
         this.deps.resumeGoalWithContinuation(pausedGoal.goalId, "runtime", ctx);
         this.deps.goalAccounting.beginAccounting();

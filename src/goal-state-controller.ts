@@ -22,6 +22,7 @@ import {
   type GoalEntrySource,
   type GoalResult,
   type ThreadGoal,
+  type UpdateGoalStatus,
 } from "./types.ts";
 
 interface GoalStateControllerDeps {
@@ -39,7 +40,7 @@ export interface GoalStateController {
   updateGoal: (
     source: GoalEntrySource,
     ctx: ExtensionContext,
-    status: "complete" | "blocked" | "waiting",
+    status: UpdateGoalStatus,
     reason?: string,
   ) => GoalResult;
   flushGoalPersistence: GoalPersistence["flushGoalPersistence"];
@@ -209,7 +210,7 @@ class StateController implements GoalStateController {
   updateGoal = (
     source: GoalEntrySource,
     ctx: ExtensionContext,
-    status: "complete" | "blocked" | "waiting",
+    status: UpdateGoalStatus,
     reason?: string,
   ): GoalResult => {
     const goal = this.getGoal();

@@ -26,6 +26,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { isRecord } from "../src/validation.ts";
+import { deferSessionShutdown } from "./support/native-fixture.ts";
 
 function tempRoot(t: TestContext): string {
   const root = mkdtempSync(join(tmpdir(), "pi-goal-package-"));
@@ -128,6 +129,7 @@ async function checkPackage(root: string, packageRoot: string, policy?: string):
   );
   assert.equal(loaded.extensions[0].commands.has("goal"), true);
 
+  await using teardown = new AsyncDisposableStack();
   const modelRuntime = await ModelRuntime.create({
     allowModelNetwork: false,
     credentials: new InMemoryCredentialStore(),
@@ -135,6 +137,7 @@ async function checkPackage(root: string, packageRoot: string, policy?: string):
     modelsStorePath: join(agentDir, "models-store.json"),
     refreshOnCreate: false,
   });
+  teardown.defer(() => modelRuntime.dispose());
   const sessionManager = SessionManager.create(cwd, root);
   const sessionFile = sessionManager.getSessionFile();
   assert.ok(sessionFile !== undefined && sessionFile.length > 0);
@@ -149,192 +152,181 @@ async function checkPackage(root: string, packageRoot: string, policy?: string):
     sessionManager,
     settingsManager,
   });
+  deferSessionShutdown(teardown, session);
   const runner = session.extensionRunner;
-  try {
-    assert.deepEqual(session.getActiveToolNames().sort(), [
-      "create_goal",
-      "get_goal",
-      "update_goal",
-    ]);
-    const call = async (name: string, params: Record<string, unknown>) => {
-      const tool = runner.getToolDefinition(name);
-      assert.ok(tool);
-      return tool.execute(
-        name,
-        params,
-        undefined,
-        undefined,
-        runner.createToolContext(name, runner.createContext().signal),
-      );
-    };
-    const createGoal = runner.getToolDefinition("create_goal");
-    assert.ok(createGoal);
-    const validateCreate = (args: ToolCall["arguments"]): unknown =>
-      validateToolArguments(createGoal, {
-        type: "toolCall",
-        id: "create",
-        name: "create_goal",
-        arguments: args,
-      });
-    const rejectBudget = async (args: ToolCall["arguments"]) => {
-      const before = await call("get_goal", {});
-      const entries = structuredClone(sessionManager.getEntries());
-      const persisted = readFileSync(sessionFile, "utf8");
-      assert.throws(() => validateCreate(args), /token_budget/);
-      // Direct execution bypasses Pi's schema validation (as tool_call mutations can).
-      await assert.rejects(() => call("create_goal", args), budgetError);
-      assert.deepEqual(await call("get_goal", {}), before);
-      assert.deepEqual(sessionManager.getEntries(), entries);
-      assert.equal(readFileSync(sessionFile, "utf8"), persisted);
-    };
-    await rejectBudget({ objective: "Too small", token_budget: minimumBudget - 1 });
-    await rejectBudget({
-      objective: "Too small after native conversion",
-      token_budget: minimumBudget - 0.5,
-    });
-    assert.partialDeepStrictEqual(createGoal.parameters, {
-      additionalProperties: false,
-      required: ["objective"],
-    });
-    assert.throws(
-      () => validateCreate({ objective: "Misspelled budget", tokens_budget: minimumBudget }),
-      /tokens_budget: unknown field/,
+  assert.deepEqual(session.getActiveToolNames().sort(), ["create_goal", "get_goal", "update_goal"]);
+  const call = async (name: string, params: Record<string, unknown>) => {
+    const tool = runner.getToolDefinition(name);
+    assert.ok(tool);
+    return tool.execute(
+      name,
+      params,
+      undefined,
+      undefined,
+      runner.createToolContext(name, runner.createContext().signal),
     );
-    for (const [name, args] of [
-      ["get_goal", { reaosn: "unexpected" }],
-      ["update_goal", { status: "complete", reaosn: "misspelled" }],
-    ] as const) {
-      const tool = runner.getToolDefinition(name);
-      assert.ok(tool);
-      assert.partialDeepStrictEqual(tool.parameters, { additionalProperties: false });
-      assert.throws(
-        () =>
-          validateToolArguments(tool, {
-            type: "toolCall",
-            id: name,
-            name,
-            arguments: args,
-          }),
-        /reaosn: unknown field/,
-      );
-    }
-    if (!disabled) {
-      assert.partialDeepStrictEqual(createGoal.parameters, {
-        properties: { token_budget: { type: "integer", minimum: minimumBudget } },
-      });
-    }
+  };
+  const createGoal = runner.getToolDefinition("create_goal");
+  assert.ok(createGoal);
+  const validateCreate = (args: ToolCall["arguments"]): unknown =>
+    validateToolArguments(createGoal, {
+      type: "toolCall",
+      id: "create",
+      name: "create_goal",
+      arguments: args,
+    });
+  const rejectBudget = async (args: ToolCall["arguments"]) => {
+    const before = await call("get_goal", {});
+    const entries = structuredClone(sessionManager.getEntries());
+    const persisted = readFileSync(sessionFile, "utf8");
+    assert.throws(() => validateCreate(args), /token_budget/);
+    // Direct execution bypasses Pi's schema validation (as tool_call mutations can).
+    await assert.rejects(() => call("create_goal", args), budgetError);
+    assert.deepEqual(await call("get_goal", {}), before);
+    assert.deepEqual(sessionManager.getEntries(), entries);
+    assert.equal(readFileSync(sessionFile, "utf8"), persisted);
+  };
+  await rejectBudget({ objective: "Too small", token_budget: minimumBudget - 1 });
+  await rejectBudget({
+    objective: "Too small after native conversion",
+    token_budget: minimumBudget - 0.5,
+  });
+  assert.partialDeepStrictEqual(createGoal.parameters, {
+    additionalProperties: false,
+    required: ["objective"],
+  });
+  assert.throws(
+    () => validateCreate({ objective: "Misspelled budget", tokens_budget: minimumBudget }),
+    /tokens_budget: unknown field/,
+  );
+  for (const [name, args] of [
+    ["get_goal", { reaosn: "unexpected" }],
+    ["update_goal", { status: "complete", reaosn: "misspelled" }],
+  ] as const) {
+    const tool = runner.getToolDefinition(name);
+    assert.ok(tool);
+    assert.partialDeepStrictEqual(tool.parameters, { additionalProperties: false });
+    assert.throws(
+      () =>
+        validateToolArguments(tool, {
+          type: "toolCall",
+          id: name,
+          name,
+          arguments: args,
+        }),
+      /reaosn: unknown field/,
+    );
+  }
+  if (!disabled) {
+    assert.partialDeepStrictEqual(createGoal.parameters, {
+      properties: { token_budget: { type: "integer", minimum: minimumBudget } },
+    });
+  }
 
-    const unlimited = { objective: "Verify the installed package" };
-    assert.deepEqual(validateCreate(unlimited), unlimited);
-    const created = await call("create_goal", unlimited);
-    assert.partialDeepStrictEqual(created.details, {
-      goal: { objective: unlimited.objective, status: "active", tokenBudget: null },
-      remainingTokens: null,
-    });
-    assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
-      goal: { status: "active" },
-    });
-    assert.partialDeepStrictEqual((await call("update_goal", { status: "complete" })).details, {
-      goal: { status: "complete" },
-    });
-    assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
-      goal: { status: "complete" },
-    });
-    await rejectBudget({
-      objective: "Too small after completion",
-      token_budget: minimumBudget - 1,
-    });
+  const unlimited = { objective: "Verify the installed package" };
+  assert.deepEqual(validateCreate(unlimited), unlimited);
+  const created = await call("create_goal", unlimited);
+  assert.partialDeepStrictEqual(created.details, {
+    goal: { objective: unlimited.objective, status: "active", tokenBudget: null },
+    remainingTokens: null,
+  });
+  assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
+    goal: { status: "active" },
+  });
+  assert.partialDeepStrictEqual((await call("update_goal", { status: "complete" })).details, {
+    goal: { status: "complete" },
+  });
+  assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
+    goal: { status: "complete" },
+  });
+  await rejectBudget({
+    objective: "Too small after completion",
+    token_budget: minimumBudget - 1,
+  });
 
-    const minimum = { objective: "Exact minimum", token_budget: minimumBudget };
-    if (disabled) {
-      for (const value of [1, 500_000, Number.MAX_SAFE_INTEGER, null]) {
-        await rejectBudget({ objective: "Disabled explicit budget", token_budget: value });
-      }
-    } else {
-      assert.deepEqual(validateCreate(minimum), minimum);
-      // Pi truncates numeric fractions before validation; raw execution still requires an integer.
-      const fractional = { ...minimum, token_budget: minimumBudget + 0.5 };
-      assert.deepEqual(validateCreate(fractional), minimum);
-      await assert.rejects(() => call("create_goal", fractional), budgetError);
-      assert.partialDeepStrictEqual((await call("create_goal", minimum)).details, {
-        goal: { objective: minimum.objective, status: "active", tokenBudget: minimumBudget },
-        remainingTokens: minimumBudget,
-      });
+  const minimum = { objective: "Exact minimum", token_budget: minimumBudget };
+  if (disabled) {
+    for (const value of [1, 500_000, Number.MAX_SAFE_INTEGER, null]) {
+      await rejectBudget({ objective: "Disabled explicit budget", token_budget: value });
     }
+  } else {
+    assert.deepEqual(validateCreate(minimum), minimum);
+    // Pi truncates numeric fractions before validation; raw execution still requires an integer.
+    const fractional = { ...minimum, token_budget: minimumBudget + 0.5 };
+    assert.deepEqual(validateCreate(fractional), minimum);
+    await assert.rejects(() => call("create_goal", fractional), budgetError);
+    assert.partialDeepStrictEqual((await call("create_goal", minimum)).details, {
+      goal: { objective: minimum.objective, status: "active", tokenBudget: minimumBudget },
+      remainingTokens: minimumBudget,
+    });
+  }
 
-    const savedGoal = {
-      goalId: "saved-small-budget",
-      objective: "Keep the saved goal unchanged",
+  const savedGoal = {
+    goalId: "saved-small-budget",
+    objective: "Keep the saved goal unchanged",
+    status: "active",
+    tokenBudget: 123,
+    usage: { tokensUsed: 50, activeSeconds: 7 },
+    createdAt: 1,
+    updatedAt: 2,
+  };
+  sessionManager.appendCustomEntry("pi-codex-goal", {
+    version: 1,
+    kind: "set",
+    source: "tool",
+    goal: savedGoal,
+    at: 2,
+  });
+  const persisted = readFileSync(sessionFile, "utf8");
+  sessionManager.setSessionFile(sessionFile);
+  await runner.emit({ type: "session_start", reason: "reload" });
+  assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
+    goal: {
+      goalId: savedGoal.goalId,
+      objective: savedGoal.objective,
       status: "active",
       tokenBudget: 123,
-      usage: { tokensUsed: 50, activeSeconds: 7 },
+      tokensUsed: 50,
+      timeUsedSeconds: 7,
       createdAt: 1,
       updatedAt: 2,
-    };
-    sessionManager.appendCustomEntry("pi-codex-goal", {
-      version: 1,
-      kind: "set",
-      source: "tool",
-      goal: savedGoal,
-      at: 2,
-    });
-    const persisted = readFileSync(sessionFile, "utf8");
-    sessionManager.setSessionFile(sessionFile);
-    await runner.emit({ type: "session_start", reason: "reload" });
-    assert.partialDeepStrictEqual((await call("get_goal", {})).details, {
-      goal: {
-        goalId: savedGoal.goalId,
-        objective: savedGoal.objective,
-        status: "active",
-        tokenBudget: 123,
-        tokensUsed: 50,
-        timeUsedSeconds: 7,
-        createdAt: 1,
-        updatedAt: 2,
-      },
-      remainingTokens: 73,
-    });
-    const afterReload = readFileSync(sessionFile, "utf8");
-    assert.ok(
-      afterReload.startsWith(persisted),
-      "reload must preserve every existing journal byte",
-    );
-    const goalEntries = (journal: string) =>
-      journal
-        .split("\n")
-        .filter(Boolean)
-        .map((line): unknown => JSON.parse(line))
-        .filter((entry) => isRecord(entry) && entry["customType"] === "pi-codex-goal");
-    assert.deepEqual(
-      goalEntries(afterReload),
-      goalEntries(persisted),
-      "reload must not migrate or rewrite saved goals",
-    );
-    await rejectBudget({
-      objective: "Too small replacement",
-      token_budget: minimumBudget - 1,
-      replace_existing: true,
-    });
+    },
+    remainingTokens: 73,
+  });
+  const afterReload = readFileSync(sessionFile, "utf8");
+  assert.ok(afterReload.startsWith(persisted), "reload must preserve every existing journal byte");
+  const goalEntries = (journal: string) =>
+    journal
+      .split("\n")
+      .filter(Boolean)
+      .map((line): unknown => JSON.parse(line))
+      .filter((entry) => isRecord(entry) && entry["customType"] === "pi-codex-goal");
+  assert.deepEqual(
+    goalEntries(afterReload),
+    goalEntries(persisted),
+    "reload must not migrate or rewrite saved goals",
+  );
+  await rejectBudget({
+    objective: "Too small replacement",
+    token_budget: minimumBudget - 1,
+    replace_existing: true,
+  });
 
-    if (!disabled) {
-      const replacement = { ...minimum, replace_existing: true };
-      assert.deepEqual(validateCreate(replacement), replacement);
-      assert.partialDeepStrictEqual((await call("create_goal", replacement)).details, {
-        goal: { objective: minimum.objective, status: "active", tokenBudget: minimumBudget },
-        remainingTokens: minimumBudget,
-      });
-    }
-    assert.partialDeepStrictEqual(
-      (await call("create_goal", { ...unlimited, replace_existing: true })).details,
-      {
-        goal: { objective: unlimited.objective, status: "active", tokenBudget: null },
-        remainingTokens: null,
-      },
-    );
-  } finally {
-    await runner.emit({ type: "session_shutdown", reason: "quit" });
-    session.dispose();
+  if (!disabled) {
+    const replacement = { ...minimum, replace_existing: true };
+    assert.deepEqual(validateCreate(replacement), replacement);
+    assert.partialDeepStrictEqual((await call("create_goal", replacement)).details, {
+      goal: { objective: minimum.objective, status: "active", tokenBudget: minimumBudget },
+      remainingTokens: minimumBudget,
+    });
   }
+  assert.partialDeepStrictEqual(
+    (await call("create_goal", { ...unlimited, replace_existing: true })).details,
+    {
+      goal: { objective: unlimited.objective, status: "active", tokenBudget: null },
+      remainingTokens: null,
+    },
+  );
 }
 
 nodeTest(

@@ -25,7 +25,7 @@ function project(t: TestContext): string {
   writeFileSync(join(directory, "package.json"), JSON.stringify({ type: "module" }));
   writeFileSync(
     join(directory, "tsconfig.json"),
-    JSON.stringify({ extends: join(root, "tsconfig.json"), include: ["**/*.ts", "**/*.mjs"] }),
+    JSON.stringify({ extends: join(root, "tsconfig.json"), include: ["**/*"] }),
   );
   return directory;
 }
@@ -137,6 +137,7 @@ nodeTest(
     const reportedCases = [
       "// eslint-disable-next-line no-debugger\nexport const value = 1;\n",
       "// oxlint-disable-next-line max-params -- QX-003: copied\nexport const value = 1;\n",
+      "// oxlint-disable-next-line typescript/ban-ts-comment\n// @ts-ignore\nexport const value = 1;\n",
       "// oxlint-disable no-debugger\nexport const value = 1;\n",
       "// oxlint-enable no-debugger\nexport const value = 1;\n",
       "/* oxlint-disable-line no-debugger */ export const value = 1;\n",
@@ -205,7 +206,7 @@ nodeTest(
   "native suppressions JS plugin rejects compiler escape comments while allowing @ts-check",
   (t) => {
     const directory = project(t);
-    const rejected = [
+    const jsEscapes = [
       "// @ts-ignore",
       "// @ts-ignore_suffix",
       "// @ts-ignore-foo",
@@ -213,41 +214,70 @@ nodeTest(
       "// @TS-NOCHECK",
       "// @ts-nocheck",
       "// @ts-nocheck_suffix",
-      "/// @ts-nocheck",
+      "///\t@ts-nocheck",
       "// @ts-expect-error unsupported implementation escape",
       "// @ts-expect-error_suffix",
       "/* @ts-ignore */",
       "/*\n * @ts-ignore\n */",
     ];
-    const sources: Record<string, string> = {
+    const pluginCode = "repo-policy(no-disables)";
+    const nativeCode = "typescript(ban-ts-comment)";
+    const rejected: Record<string, readonly [string, string]> = {
+      "scripts/mixed-case.ts": ["// @TS-NOCHECK", pluginCode],
+      "scripts/triple-slash.ts": ["///\t@ts-nocheck", pluginCode],
+      "scripts/line-bom.ts": ["// \uFEFF@ts-ignore", pluginCode],
+      "scripts/triple-slash-bom.ts": ["/// \uFEFF@ts-ignore", pluginCode],
+      "scripts/block-bom.ts": ["/*\r\n * @ts-ignore\r\n * \uFEFF@ts-ignore */", pluginCode],
+      "scripts/block-line-separator.ts": ["/* first\u2028 @ts-ignore */", pluginCode],
+      "scripts/block-paragraph-separator.ts": ["/* first\u2029 * @ts-expect-error */", pluginCode],
+      "scripts/line-expect-bom.ts": ["// \uFEFF@ts-expect-error", pluginCode],
+      "scripts/native-pragma.ts": ["// @ts-nocheck", nativeCode],
+      "scripts/native-ignore.ts": ["// @ts-ignore", nativeCode],
+      "scripts/native-expect.ts": ["// @ts-expect-error", nativeCode],
+      "test/missing-reason.test-d.ts": ["// @ts-expect-error", nativeCode],
+      "test/ts-ignore.test-d.ts": [
+        "// @ts-ignore: A descriptive but disallowed reason.",
+        nativeCode,
+      ],
+      "test/file-bom.spec-d.mts": ["/*\n * \uFEFF@ts-expect-error */", pluginCode],
+      "test/block-line-separator.test-d.ts": ["/* first\u2028 @ts-expect-error */", pluginCode],
+    };
+    const allowed = {
       "scripts/allowed-check.mjs": "// @ts-check\nexport const value = 1;\n",
-      "scripts/unchecked.ts": "// @TS-NOCHECK\nexport const value: string = 1;\n",
       "scripts/allowed-prose.mjs":
         "// Mentions @ts-ignore in prose without creating a directive\nexport const value = 1;\n",
+      "scripts/allowed-block.ts":
+        "/* first\u2029 Mentions @ts-ignore in prose */\nexport const value = 1;\n",
+      "scripts/allowed-string.ts": 'export const example = "// @ts-ignore";\n',
+      "scripts/allowed-case.ts": "// @TS-IGNORE\n// @TS-EXPECT-ERROR\nexport const value = 1;\n",
+      "scripts/allowed-late.ts": "export const value = 1;\n// @TS-NOCHECK\n",
       "test/example.test-d.ts":
         '// @ts-expect-error: A string cannot be assigned to a number.\nexport const value: number = "wrong type";\n',
+      "test/example.spec-d.mts":
+        '/* @ts-expect-error: A string cannot be assigned to a number. */\nexport const value: number = "wrong type";\n',
     };
-    const rejectedFiles = ["scripts/unchecked.ts"];
-    for (const extension of ["mjs", "js", "cjs"]) {
-      const declaration = extension === "cjs" ? "module.exports = 1;" : "export const value = 1;";
-      for (const [index, comment] of rejected.entries()) {
-        const file = `scripts/escape-${index}.${extension}`;
-        sources[file] = `${comment}\n${declaration}\n`;
-        rejectedFiles.push(file);
+    for (const extension of ["js", "jsx", "mjs", "cjs"]) {
+      for (const [index, comment] of jsEscapes.entries()) {
+        rejected[`scripts/escape-${index}.${extension}`] = [comment, pluginCode];
       }
+    }
+    const sources: Record<string, string> = { ...allowed };
+    for (const [file, [comment]] of Object.entries(rejected)) {
+      const declaration = file.endsWith(".cjs") ? "module.exports = 1;" : "export const value = 1;";
+      sources[file] = `${comment}\n${declaration}\n`;
     }
     writeFixtures(directory, sources);
     assertSelection(directory, ["scripts/oxlint-suppressions-plugin.mjs", ...Object.keys(sources)]);
 
-    const diagnostics = lintJson(directory);
-    assert.equal(
-      diagnostics.some((d) => d.filename === "test/example.test-d.ts"),
-      false,
+    const commentCodes = new Set([pluginCode, nativeCode]);
+    const diagnostics = Map.groupBy(
+      lintJson(directory).filter((diagnostic) => commentCodes.has(diagnostic.code)),
+      (diagnostic) => diagnostic.filename,
     );
-    const suppressionDiagnostics = diagnostics.filter((d) => d.code === "repo-policy(no-disables)");
-    for (const diagnostic of suppressionDiagnostics) {
-      assert.match(diagnostic.message, /TypeScript suppression comments/);
+    for (const [file, [, expectedCode]] of Object.entries(rejected)) {
+      const codes = diagnostics.get(file)?.map((diagnostic) => diagnostic.code);
+      assert.deepEqual(codes, [expectedCode], file);
     }
-    assert.deepEqual(suppressionDiagnostics.map((d) => d.filename).sort(), rejectedFiles.sort());
+    assert.deepEqual([...diagnostics.keys()].sort(), Object.keys(rejected).sort());
   },
 );
