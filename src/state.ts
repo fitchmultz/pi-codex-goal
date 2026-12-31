@@ -15,6 +15,7 @@ import {
   type GoalUsage,
   type ThreadGoal,
 } from "./types.ts";
+import { isRecord } from "./validation.ts";
 
 interface SessionEntryLike {
   type: string;
@@ -201,6 +202,44 @@ function hasRequiredGoalReason(goal: ThreadGoal): boolean {
   );
 }
 
+function readGoalEntry(
+  entry: SessionEntryLike,
+  scope: "all" | "identity" = "all",
+): GoalCustomEntry | undefined {
+  if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
+    return undefined;
+  }
+  const data = entry.data;
+  if (
+    scope === "identity" &&
+    (!isRecord(data) || (data["kind"] !== "set" && data["kind"] !== "clear"))
+  ) {
+    return undefined;
+  }
+  if (
+    !goalCustomEntryValidator.Check(data) ||
+    (data.kind === "set" && !hasRequiredGoalReason(data.goal))
+  ) {
+    return undefined;
+  }
+  return data;
+}
+
+/** Only a valid set or clear changes which goal owns a branch prefix. */
+export function goalIdBefore(entries: readonly SessionEntryLike[], before: number): string | null {
+  for (let index = before - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    const record = entry === undefined ? undefined : readGoalEntry(entry, "identity");
+    if (record?.kind === "set") {
+      return record.goal.goalId;
+    }
+    if (record?.kind === "clear") {
+      return null;
+    }
+  }
+  return null;
+}
+
 function canApplyRuntimeUsageEntry(
   goal: ThreadGoal | null,
   entry: Extract<GoalCustomEntry, { kind: "usage" }>,
@@ -235,11 +274,8 @@ export function reconstructGoalBranch(entries: Iterable<SessionEntryLike>): {
   let hostOverflowCapNeedsUserReset = false;
 
   for (const entry of entries) {
-    if (entry.type !== "custom" || entry.customType !== CUSTOM_ENTRY_TYPE) {
-      continue;
-    }
-    const data = entry.data;
-    if (!goalCustomEntryValidator.Check(data)) {
+    const data = readGoalEntry(entry);
+    if (data === undefined) {
       continue;
     }
     switch (data.kind) {
@@ -247,9 +283,7 @@ export function reconstructGoalBranch(entries: Iterable<SessionEntryLike>): {
         goal = null;
         break;
       case "set":
-        if (hasRequiredGoalReason(data.goal)) {
-          goal = cloneGoal(data.goal);
-        }
+        goal = cloneGoal(data.goal);
         break;
       case "usage":
         if (canApplyRuntimeUsageEntry(goal, data)) {

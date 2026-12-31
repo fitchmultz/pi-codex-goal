@@ -7,6 +7,8 @@ import {
 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { escapeXmlText } from "../src/prompts.ts";
+import { runtimeUsageEntry } from "../src/state.ts";
+import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { complete, fixture, waitForGoalCompletion } from "./support/native-fixture.ts";
 
 for (const boundary of ["retain-none", "retained-tail", "withdrawn"] as const) {
@@ -102,3 +104,96 @@ for (const boundary of ["retain-none", "retained-tail", "withdrawn"] as const) {
     }
   });
 }
+
+nodeTest(
+  "native continuations for a new goal do not replay archived usage from the previous goal",
+  { timeout: 10_000 },
+  async (t) => {
+    const h = await fixture(t);
+    const previous = h.goal();
+    assert.ok(previous);
+    const manager = h.session.sessionManager;
+    let archivedReads = 0;
+    for (let turn = 1; turn <= 256; turn += 1) {
+      const usage = {
+        activeSeconds: turn,
+        get tokensUsed() {
+          archivedReads += 1;
+          return turn * 2_000;
+        },
+      };
+      manager.appendCustomEntry(CUSTOM_ENTRY_TYPE, {
+        ...runtimeUsageEntry(previous),
+        usage,
+      });
+    }
+    await h.session.prompt("/goal pause");
+    h.faux.setResponses([fauxAssistantMessage("Prior goal checkpoint verified.")]);
+    await h.session.prompt("Record the old goal's checkpoint.");
+    await h.session.compact();
+    const boundary = manager.getBranch().findLast((entry) => entry.type === "compaction");
+    assert.ok(boundary);
+
+    const requests: Array<{ text: string; archivedReads: number }> = [];
+    const capture =
+      (reply: ReturnType<typeof fauxAssistantMessage>): FauxResponseFactory =>
+      (context) => {
+        const last = context.messages.at(-1);
+        assert.equal(last?.role, "user");
+        const text = JSON.stringify(last.content);
+        assert.match(text, /Continue working toward the active thread goal/);
+        requests.push({ text, archivedReads });
+        return reply;
+      };
+    const finished = Promise.withResolvers<undefined>();
+    h.faux.setResponses([
+      fauxAssistantMessage(
+        fauxToolCall("create_goal", {
+          objective: "Verify the new receipt",
+          replace_existing: true,
+        }),
+        { stopReason: "toolUse" },
+      ),
+      () => {
+        archivedReads = 0;
+        return fauxAssistantMessage("The new goal is active; verify its receipt next.");
+      },
+      capture(fauxAssistantMessage("Receipt found; check the result next.")),
+      capture(complete()),
+      () => {
+        finished.resolve(undefined);
+        return fauxAssistantMessage("New receipt verified.");
+      },
+    ]);
+    await h.session.prompt("Replace the old goal and verify the new receipt.");
+    await finished.promise;
+    await h.session.waitForIdle();
+    const newGoalRequests = requests.splice(0);
+    assert.equal(newGoalRequests.length, 2);
+    for (const { text } of newGoalRequests) {
+      assert.doesNotMatch(text, /untrusted_objective|completion audit/);
+    }
+
+    const switched = await h.session.navigateTree(boundary.id, { summarize: false });
+    assert.equal(switched.cancelled, false);
+    h.faux.setResponses([
+      fauxAssistantMessage("Resumed the old goal."),
+      capture(fauxAssistantMessage("Old checkpoint re-verified.")),
+      capture(complete()),
+      fauxAssistantMessage("Old goal verified."),
+    ]);
+    await h.session.prompt("/goal resume");
+    await waitForGoalCompletion(h);
+    assert.equal(requests.length, 2);
+    const refreshed = requests[0];
+    assert.ok(refreshed);
+    assert.ok(refreshed.text.includes(escapeXmlText(previous.objective)));
+    assert.match(refreshed.text, /completion audit/);
+    assert.doesNotMatch(requests[1]?.text ?? "", /untrusted_objective|completion audit/);
+    assert.deepEqual(
+      newGoalRequests.map((request) => request.archivedReads),
+      [0, 0],
+      "ordinary continuations for the new goal never decode old usage entries",
+    );
+  },
+);

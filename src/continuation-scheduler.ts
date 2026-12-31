@@ -2,7 +2,7 @@ import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-a
 
 import { continuationPrompt } from "./prompts.ts";
 import { goalDeliveryDetails, type GoalDeliveries } from "./goal-delivery.ts";
-import { reconstructGoal } from "./state.ts";
+import { goalIdBefore } from "./state.ts";
 import {
   recoveryPhaseBlocksContinuation,
   type GoalRecoveryMachineState,
@@ -76,10 +76,7 @@ function needsCompactionRefresh(journal: RefreshJournal, goalId: string): boolea
   const index = branch.findLastIndex(
     (entry) => entry.type === "compaction" || hasDeliveredObjectiveRefresh(entry, goalId),
   );
-  return (
-    branch[index]?.type === "compaction" &&
-    reconstructGoal(branch.slice(0, index)).goal?.goalId === goalId
-  );
+  return branch[index]?.type === "compaction" && goalIdBefore(branch, index) === goalId;
 }
 
 export function createContinuationScheduler(
