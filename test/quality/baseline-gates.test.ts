@@ -317,6 +317,15 @@ nodeTest("reusable workflow caller inputs stay aligned with the shared automatio
       /:10: .*automation-ref.*lowercase commit SHA/,
     );
   }
+  const optionalInput = "${{ inputs.automation-ref }}";
+  assert.match(
+    verifyCaller(`./${qualificationPath}`, optionalInput).join("\n"),
+    /:10: .*automation-ref.*required workflow_call input/,
+  );
+  assert.deepEqual(
+    verifyCaller(`FitchMultz/.GitHub/.github/workflows/qualify.yml@${current}`, optionalInput),
+    [],
+  );
   assert.deepEqual(
     verifyCaller(`third-party/project/.github/workflows/qualify.yml@${current}`, "main"),
     [],

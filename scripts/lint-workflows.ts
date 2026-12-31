@@ -141,7 +141,7 @@ function verifyWorkflowFilePins(
   const checkAutomationRef = (
     key: Node,
     value: Node | null | undefined,
-    kind: "caller" | "checkout",
+    kind: "local-caller" | "shared-caller" | "checkout",
   ): void => {
     const ref = scalarString(resolveAlias(value)) ?? "";
     const location = `${filePath}:${String(nodeLine(lineCounter, key))}`;
@@ -158,7 +158,7 @@ function verifyWorkflowFilePins(
       errors.push(
         `${location}: ${label} must be a 40-char lowercase commit SHA or a supported automation-ref expression`,
       );
-    } else if (kind === "checkout" && scope === "inputs" && !automationInputIsRequired()) {
+    } else if (kind !== "shared-caller" && scope === "inputs" && !automationInputIsRequired()) {
       errors.push(
         `${location}: ${label} may use inputs.automation-ref only for a required workflow_call input`,
       );
@@ -184,7 +184,11 @@ function verifyWorkflowFilePins(
     const inputs = resolveAlias(mappingEntry(job, "with")?.value);
     const ref = inputEntry(inputs, "automation-ref");
     if (ref !== undefined) {
-      checkAutomationRef(ref.key, ref.value, "caller");
+      checkAutomationRef(
+        ref.key,
+        ref.value,
+        repository === undefined ? "local-caller" : "shared-caller",
+      );
     }
   };
   const checkSharedCheckoutRef = (step: Node | null | undefined): void => {
