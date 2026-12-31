@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PYTHON_SOURCE = /\.pyi?$/;
+const PYTHON_TEST_SOURCE = /(?:^|\/)(?:test_[^/]+|[^/]+_test)\.py$/;
 const TY_VERBOSE_LOG_LINE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+ (?:TRACE|DEBUG|INFO) /;
 const UNITTEST_DISCOVERY = `
 import json, pathlib, unittest
@@ -92,7 +93,8 @@ function checkPythonPolicy(root: string): void {
     assert.ok(ruffCovered.has(realpathSync(join(root, file))), `Unowned Ruff source: ${file}`);
   }
 
-  const pythonTests = pythonSources.filter((file) => /^test\/(?:.+\/)?test_[^/]+\.py$/.test(file));
+  const pythonTests = pythonSources.filter((file) => PYTHON_TEST_SOURCE.test(file));
+  assert.ok(pythonTests.length > 0, "Empty Python test inventory");
   const discoveredRaw = parseDiscoveredUnittestFiles(
     runCapture(root, "python3", ["-W", "error", "-c", UNITTEST_DISCOVERY]).stdout,
   );

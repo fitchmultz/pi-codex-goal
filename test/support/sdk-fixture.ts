@@ -1,3 +1,4 @@
+import { after } from "node:test";
 import { InMemoryCredentialStore, fauxProvider, type Model } from "@earendil-works/pi-ai";
 import {
   createExtensionRuntime,
@@ -17,6 +18,7 @@ const modelRuntime = await ModelRuntime.create({
   allowModelNetwork: false,
   refreshOnCreate: false,
 });
+after(() => modelRuntime.dispose());
 export const testModelRegistry = new ModelRegistry(modelRuntime);
 const runner = new ExtensionRunner(
   [],

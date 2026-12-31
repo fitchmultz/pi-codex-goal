@@ -19,9 +19,9 @@ The project `.npmrc` disables lifecycle scripts, including `prepublishOnly` duri
 
 - `npm run check:static` runs `format:check`, type-aware `lint`, `policy:check`, `check:size`, `check:waivers`, `test:quality`, and `pack:check` (`npm pack --dry-run --ignore-scripts`) once in the shared fleet `static` job.
 - `npm run check:runtime` runs `typecheck` and `test` (`test/*.test.ts`) for each Pi host.
-- `npm run check:python` and `npm run check:workflows` share the `python-workflows` job in [pi-compatibility.yml](../.github/workflows/pi-compatibility.yml), using checksum-verified tool binaries.
+- `npm run check:python` and `npm run check:workflows` share the `python-workflows` job in [pi-compatibility.yml](../.github/workflows/pi-compatibility.yml), using checksum-verified tool binaries. Connected CI also runs `npm audit --package-lock-only`.
   - `check:python` verifies Ruff, `ty`, and `unittest` coverage, lints and checks formatting with Ruff, checks types with `ty`, and runs `test:python` (`python3 -W error -m unittest discover -s test -p 'test_*.py'`).
-  - `check:workflows` runs `lint:workflows` to lint workflows with `actionlint` and ShellCheck, enforce full commit SHA and container digest pins subject to the first-party workflow waiver, and run standalone `shellcheck` on tracked shell scripts.
+  - `check:workflows` runs `lint:workflows` to lint workflows with `actionlint` and ShellCheck, enforce full commit SHA and container digest pins, and run standalone `shellcheck` on shell scripts. Update all `fitchmultz/.github` workflow pins together so PR qualification, versioning, and publication use one reviewed commit.
 
 See [quality verification](quality-verification.md) for ownership and verification context, and the [standards record](../.fitchhub/standards-record.json) for pinned standards, waivers, and size overrides.
 

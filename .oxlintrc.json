@@ -363,7 +363,6 @@
     {
       "files": ["**/*.test-d.{ts,tsx,mts,cts}", "**/*.spec-d.{ts,tsx,mts,cts}"],
       "rules": {
-        "no-empty-function": "off",
         "typescript/ban-ts-comment": [
           "error",
           {

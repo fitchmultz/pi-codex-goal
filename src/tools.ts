@@ -14,7 +14,13 @@ import {
   type TokenBudgetPolicy,
 } from "./state.ts";
 import { TOOL_PROMPT_GUIDELINES } from "./prompts.ts";
-import type { GoalEntrySource, GoalResult, ThreadGoal } from "./types.ts";
+import {
+  UPDATE_GOAL_STATUSES,
+  type GoalEntrySource,
+  type GoalResult,
+  type ThreadGoal,
+  type UpdateGoalStatus,
+} from "./types.ts";
 
 const EmptyParams = Type.Object({}, { additionalProperties: false });
 
@@ -48,7 +54,7 @@ function createGoalParams(policy: TokenBudgetPolicy) {
 
 const UpdateGoalParams = Type.Object(
   {
-    status: StringEnum(["complete", "blocked", "waiting"] as const, {
+    status: StringEnum(UPDATE_GOAL_STATUSES, {
       description:
         "Complete only when no required work remains; waiting only for background work that will deliver its own message; blocked for dependencies requiring explicit user resume.",
     }),
@@ -69,7 +75,7 @@ export interface ToolHost {
   updateGoal: (
     ctx: ExtensionContext,
     toolCallId: string,
-    status: "complete" | "blocked" | "waiting",
+    status: UpdateGoalStatus,
     reason?: string,
   ) => GoalResult;
 }
@@ -157,14 +163,11 @@ export function registerGoalTools(pi: ExtensionAPI, host: ToolHost): void {
     parameters: UpdateGoalParams,
     executionMode: "sequential",
     async execute(toolCallId, params, _signal, _onUpdate, ctx) {
-      if (
-        params.status !== "complete" &&
-        params.status !== "blocked" &&
-        params.status !== "waiting"
-      ) {
+      const status = UPDATE_GOAL_STATUSES.find((candidate) => candidate === params.status);
+      if (status === undefined) {
         throwToolError("Status must be complete, blocked, or waiting.");
       }
-      const result = host.updateGoal(ctx, toolCallId, params.status, params.reason);
+      const result = host.updateGoal(ctx, toolCallId, status, params.reason);
       if (!result.ok || !result.goal) {
         throwToolError(result.message);
       }

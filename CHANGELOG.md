@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `/goal` reports oversized objectives before asking you to replace your current goal.
+- Clearing a goal, switching branches, or closing a session cancels pending confirmations. A late answer can no longer bring back a cleared goal.
+
 ## 0.7.29 - 2026-12-28
 
 <!-- npm-release:unreleased:start -->

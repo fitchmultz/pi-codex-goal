@@ -6,7 +6,7 @@ on:
   workflow_call:
     inputs:
       automation-ref:
-        description: Optional override for the automation commit; blank resolves @main
+        description: Exact automation commit from the release plan; blank uses the pinned resolver revision
         type: string
         default: ""
       source-ref:
@@ -35,7 +35,7 @@ concurrency:
 
 jobs:
   resolve:
-    uses: fitchmultz/.github/.github/workflows/resolve-hosts.yml@main
+    uses: fitchmultz/.github/.github/workflows/resolve-hosts.yml@63f87eb29a342d2751a7579a45035077687bc426
     with:
       automation-ref: ${{ inputs.automation-ref }}
       official-version: ${{ inputs.official-version }}
@@ -43,7 +43,7 @@ jobs:
 
   fleet:
     needs: resolve
-    uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@main
+    uses: fitchmultz/.github/.github/workflows/pi-compatibility.yml@63f87eb29a342d2751a7579a45035077687bc426
     with:
       automation-ref: ${{ needs.resolve.outputs.automation-ref }}
       repository: fitchmultz/pi-codex-goal
@@ -68,6 +68,8 @@ jobs:
           package-manager-cache: false
       - name: Install Node devDependencies for workflow lint
         run: npm ci --ignore-scripts
+      - name: Audit locked dependencies
+        run: npm audit --package-lock-only
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version

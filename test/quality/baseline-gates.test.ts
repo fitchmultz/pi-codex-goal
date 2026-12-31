@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test as nodeTest, type TestContext } from "node:test";
 import {
+  discoverShellScripts,
   findTopLevelConcurrencyQueueMaxLine,
   verifyWorkflowPins,
 } from "../../scripts/lint-workflows.ts";
@@ -142,66 +143,97 @@ nodeTest("the waiver gate checks expiry, tracked paths, and removal probe status
   verify({ extra: true }, /record: unexpected property "extra"/);
 });
 
-nodeTest(
-  "workflow pin verification accepts local, SHA, allowed first-party, and digest references",
-  () => {
-    const source = [
-      "jobs:",
-      "  shared:",
-      "    uses: fitchmultz/.github/.github/workflows/release.yml@main",
-      "  test:",
-      "    runs-on: ubuntu-latest",
-      "    steps:",
-      `      - uses: actions/checkout@${"a".repeat(40)}`,
-      "      - uses: ./.github/actions/check",
-      `      - uses: docker://alpine@sha256:${"b".repeat(64)}`,
-    ].join("\n");
-    assert.deepEqual(verifyWorkflowPins(workflowPath, source), []);
-  },
-);
+const verifyPins = (source: string) => verifyWorkflowPins([[workflowPath, source]]);
 
-nodeTest(
-  "workflow pin verification rejects tags, third-party branches, and unpinned container images",
-  () => {
-    const source = [
-      "jobs:",
-      "  shared:",
-      "    uses: third-party/project/.github/workflows/release.yml@main",
-      "  test:",
-      "    runs-on: ubuntu-latest",
-      "    container:",
-      "      image: alpine:3",
-      "    steps:",
-      "      - uses: actions/checkout@v4",
-    ].join("\n");
-    const errors = verifyWorkflowPins(workflowPath, source);
-    assert.equal(errors.length, 3, errors.join("\n"));
-    assert.match(errors.join("\n"), /third-party\/project.*@main.*commit SHA/);
-    assert.match(errors.join("\n"), /container\/service image "alpine:3".*@sha256/);
-    assert.match(errors.join("\n"), /actions\/checkout@v4.*commit SHA/);
-  },
-);
+nodeTest("workflow lint discovers shell shebangs regardless of filename", (t) => {
+  const cwd = gitFixture(t);
+  const files = {
+    "release.tool": "#!/bin/sh\nprintf '%s\\n' ready\n",
+    review: "#!/usr/bin/env -S bash -e\nprintf '%s\\n' ready\n",
+    "setup.bash": "printf '%s\\n' ready\n",
+    "code.py": "#!/usr/bin/env python3\n",
+    "binary.dat": Buffer.from([0, 1, 2, 3]),
+  };
+  for (const [name, source] of Object.entries(files)) {
+    writeFileSync(join(cwd, name), source);
+  }
+  assert.deepEqual(discoverShellScripts(cwd, Object.keys(files)), [
+    "release.tool",
+    "review",
+    "setup.bash",
+  ]);
+});
+
+nodeTest("workflow pin verification accepts local, commit SHA, and digest references", () => {
+  const source = [
+    "jobs:",
+    "  shared:",
+    `    uses: fitchmultz/.github/.github/workflows/release.yml@${"a".repeat(40)}`,
+    "  test:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    `      - uses: actions/checkout@${"a".repeat(40)}`,
+    "      - uses: ./.github/actions/check",
+    `      - uses: docker://alpine@sha256:${"b".repeat(64)}`,
+  ].join("\n");
+  assert.deepEqual(verifyPins(source), []);
+});
+
+nodeTest("shared reusable workflows use one automation commit across files", () => {
+  const versionPath = ".github/workflows/npm-version.yml";
+  const releasePath = ".github/workflows/npm-release.yml";
+  const first = "a".repeat(40);
+  const second = "b".repeat(40);
+  const sources = (planSha: string) =>
+    [
+      [
+        versionPath,
+        `jobs: { bump: { uses: fitchmultz/.github/.github/workflows/bump.yml@${first} } }`,
+      ],
+      [
+        releasePath,
+        `jobs: { plan: { uses: fitchmultz/.github/.github/workflows/plan.yml@${planSha} } }`,
+      ],
+    ] as const;
+
+  assert.deepEqual(verifyWorkflowPins(sources(first)), []);
+  assert.deepEqual(verifyWorkflowPins(sources(second)), [
+    `Shared fitchmultz/.github workflows must use the same commit SHA:\n${versionPath}:1: ${first}\n${releasePath}:1: ${second}`,
+  ]);
+});
+
+nodeTest("workflow pin verification rejects mutable refs and unpinned container images", () => {
+  const source = [
+    "jobs:",
+    "  shared:",
+    "    uses: fitchmultz/.github/.github/workflows/release.yml@main",
+    "  third-party:",
+    "    uses: third-party/project/.github/workflows/release.yml@main",
+    "  test:",
+    "    runs-on: ubuntu-latest",
+    "    container:",
+    "      image: alpine:3",
+    "    steps:",
+    "      - uses: actions/checkout@v4",
+  ].join("\n");
+  const errors = verifyPins(source);
+  assert.equal(errors.length, 4, errors.join("\n"));
+  assert.match(errors.join("\n"), /fitchmultz\/\.github.*@main.*commit SHA/);
+  assert.match(errors.join("\n"), /third-party\/project.*@main.*commit SHA/);
+  assert.match(errors.join("\n"), /container\/service image "alpine:3".*@sha256/);
+  assert.match(errors.join("\n"), /actions\/checkout@v4.*commit SHA/);
+});
 
 nodeTest("workflow pin verification checks uses in flow-style step maps and sequences", () => {
   const blockSteps = "jobs:\n  test:\n    steps:\n";
+  assert.deepEqual(verifyPins(`${blockSteps}      - { uses: actions/checkout@v4 }\n`), [
+    `${workflowPath}:4: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
+  ]);
+  assert.deepEqual(verifyPins("jobs:\n  test:\n    steps: [{ uses: actions/checkout@v4 }]\n"), [
+    `${workflowPath}:3: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
+  ]);
   assert.deepEqual(
-    verifyWorkflowPins(workflowPath, `${blockSteps}      - { uses: actions/checkout@v4 }\n`),
-    [
-      `${workflowPath}:4: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
-    ],
-  );
-  assert.deepEqual(
-    verifyWorkflowPins(
-      workflowPath,
-      "jobs:\n  test:\n    steps: [{ uses: actions/checkout@v4 }]\n",
-    ),
-    [
-      `${workflowPath}:3: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
-    ],
-  );
-  assert.deepEqual(
-    verifyWorkflowPins(
-      workflowPath,
+    verifyPins(
       `${blockSteps}      - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 }\n`,
     ),
     [],
@@ -215,111 +247,93 @@ nodeTest("workflow pin verification resolves aliases and rejects malformed YAML"
     "  test:",
     "    steps: [{ uses: *checkout }]",
   ].join("\n");
-  assert.deepEqual(verifyWorkflowPins(workflowPath, source), [
+  assert.deepEqual(verifyPins(source), [
     `${workflowPath}:4: external uses "actions/checkout@v4" must be pinned to a 40-char lowercase commit SHA`,
   ]);
 
-  const errors = verifyWorkflowPins(workflowPath, "jobs: { test: { steps: [");
+  const errors = verifyPins("jobs: { test: { steps: [");
   assert.ok(errors.length > 0);
   assert.match(errors[0] ?? "", /:1: invalid workflow YAML:/);
 });
 
-nodeTest(
-  "workflow pin verification enforces .yml-only @main, flow mappings, block scalars, and image depth",
-  () => {
-    const digest = `sha256:${"b".repeat(64)}`;
-    const sha = "a".repeat(40);
+nodeTest("workflow pin verification checks flow mappings, block scalars, and image depth", () => {
+  const digest = `sha256:${"b".repeat(64)}`;
+  const sha = "a".repeat(40);
 
-    // .yaml@main is rejected (only .yml@main matches the standing waiver).
-    const yamlMainErrors = verifyWorkflowPins(
-      workflowPath,
-      "jobs:\n  shared:\n    uses: fitchmultz/.github/.github/workflows/release.yaml@main\n",
-    );
-    assert.equal(yamlMainErrors.length, 1, yamlMainErrors.join("\n"));
-    assert.match(yamlMainErrors[0] ?? "", /release\.yaml@main.*commit SHA/);
+  // Flow mappings on services and container are parsed and checked at direct image depth.
+  const unpinnedServiceFlow = verifyPins(
+    "jobs:\n  test:\n    services: { db: { image: postgres:16 } }\n",
+  );
+  assert.equal(unpinnedServiceFlow.length, 1, unpinnedServiceFlow.join("\n"));
+  assert.match(unpinnedServiceFlow[0] ?? "", /image "postgres:16".*@sha256/);
 
-    // Flow mappings on services and container are parsed and checked at direct image depth.
-    const unpinnedServiceFlow = verifyWorkflowPins(
-      workflowPath,
-      "jobs:\n  test:\n    services: { db: { image: postgres:16 } }\n",
-    );
-    assert.equal(unpinnedServiceFlow.length, 1, unpinnedServiceFlow.join("\n"));
-    assert.match(unpinnedServiceFlow[0] ?? "", /image "postgres:16".*@sha256/);
+  assert.deepEqual(
+    verifyPins(`jobs:\n  test:\n    container: { image: alpine@${digest}, env: { image: foo } }\n`),
+    [],
+  );
 
-    assert.deepEqual(
-      verifyWorkflowPins(
-        workflowPath,
-        `jobs:\n  test:\n    container: { image: alpine@${digest}, env: { image: foo } }\n`,
-      ),
-      [],
-    );
+  // Block-scalar and bare multiline uses: are rejected rather than silently skipped.
+  const foldedUsesErrors = verifyPins(
+    "jobs:\n  test:\n    steps:\n      - uses: >-\n          actions/checkout@v4\n",
+  );
+  assert.equal(foldedUsesErrors.length, 1, foldedUsesErrors.join("\n"));
+  assert.match(foldedUsesErrors[0] ?? "", /external uses "actions\/checkout@v4"/);
 
-    // Block-scalar and bare multiline uses: are rejected rather than silently skipped.
-    const foldedUsesErrors = verifyWorkflowPins(
-      workflowPath,
-      "jobs:\n  test:\n    steps:\n      - uses: >-\n          actions/checkout@v4\n",
-    );
-    assert.equal(foldedUsesErrors.length, 1, foldedUsesErrors.join("\n"));
-    assert.match(foldedUsesErrors[0] ?? "", /external uses "actions\/checkout@v4"/);
+  const bareUsesErrors = verifyPins(
+    "jobs:\n  test:\n    steps:\n      - uses:\n          actions/checkout@v4\n",
+  );
+  assert.equal(bareUsesErrors.length, 1, bareUsesErrors.join("\n"));
+  assert.match(bareUsesErrors[0] ?? "", /external uses "actions\/checkout@v4"/);
 
-    const bareUsesErrors = verifyWorkflowPins(
-      workflowPath,
-      "jobs:\n  test:\n    steps:\n      - uses:\n          actions/checkout@v4\n",
-    );
-    assert.equal(bareUsesErrors.length, 1, bareUsesErrors.join("\n"));
-    assert.match(bareUsesErrors[0] ?? "", /external uses "actions\/checkout@v4"/);
+  // Digit-first block scalar indicators, colon-bearing keys, and multiline quoted strings are skipped.
+  const allowedScalars = [
+    "jobs:",
+    "  test:",
+    `    container:`,
+    `      image: alpine@${digest}`,
+    "      env:",
+    "        image: foo",
+    "    services:",
+    "      db:",
+    `        image: postgres@${digest}`,
+    "        env:",
+    "          image: bar",
+    "    steps:",
+    `      - uses: actions/checkout@${sha}`,
+    "      - name: digit-first block scalar",
+    "        run: |2-",
+    "          uses: actions/checkout@v4",
+    "      - name: colon key and multiline quotes",
+    "        env:",
+    "          foo:bar: |",
+    "            uses: actions/checkout@v4",
+    '          DOUBLE: "line1',
+    '            \\"uses: actions/checkout@v4\\"',
+    '            line3"',
+    "          SINGLE: 'line1",
+    "            uses: actions/checkout@v4",
+    "            it''s done'",
+    "        run: echo ok",
+  ].join("\n");
+  assert.deepEqual(verifyPins(allowedScalars), []);
 
-    // Digit-first block scalar indicators, colon-bearing keys, and multiline quoted strings are skipped.
-    const allowedScalars = [
-      "jobs:",
-      "  test:",
-      `    container:`,
-      `      image: alpine@${digest}`,
-      "      env:",
-      "        image: foo",
-      "    services:",
-      "      db:",
-      `        image: postgres@${digest}`,
-      "        env:",
-      "          image: bar",
-      "    steps:",
-      `      - uses: actions/checkout@${sha}`,
-      "      - name: digit-first block scalar",
-      "        run: |2-",
-      "          uses: actions/checkout@v4",
-      "      - name: colon key and multiline quotes",
-      "        env:",
-      "          foo:bar: |",
-      "            uses: actions/checkout@v4",
-      '          DOUBLE: "line1',
-      '            \\"uses: actions/checkout@v4\\"',
-      '            line3"',
-      "          SINGLE: 'line1",
-      "            uses: actions/checkout@v4",
-      "            it''s done'",
-      "        run: echo ok",
-    ].join("\n");
-    assert.deepEqual(verifyWorkflowPins(workflowPath, allowedScalars), []);
-
-    const quotedCommentPins = [
-      "jobs:",
-      "  test:",
-      "    steps:",
-      `      - uses: "actions/checkout@${sha}" # v7.0.1`,
-      `      - uses: 'actions/setup-node@${sha}' # v7.2.0`,
-      '      - uses: "actions/checkout@v4" # unpinned tag',
-    ].join("\n");
-    const quotedErrors = verifyWorkflowPins(workflowPath, quotedCommentPins);
-    assert.equal(quotedErrors.length, 1, quotedErrors.join("\n"));
-    assert.match(quotedErrors[0] ?? "", /:6: external uses "actions\/checkout@v4"/);
-    const commentContainerErrors = verifyWorkflowPins(
-      workflowPath,
-      "jobs:\n  test:\n    container: # comment\n      image: alpine:3\n",
-    );
-    assert.equal(commentContainerErrors.length, 1, commentContainerErrors.join("\n"));
-    assert.match(commentContainerErrors[0] ?? "", /image "alpine:3"/);
-  },
-);
+  const quotedCommentPins = [
+    "jobs:",
+    "  test:",
+    "    steps:",
+    `      - uses: "actions/checkout@${sha}" # v7.0.1`,
+    `      - uses: 'actions/setup-node@${sha}' # v7.2.0`,
+    '      - uses: "actions/checkout@v4" # unpinned tag',
+  ].join("\n");
+  const quotedErrors = verifyPins(quotedCommentPins);
+  assert.equal(quotedErrors.length, 1, quotedErrors.join("\n"));
+  assert.match(quotedErrors[0] ?? "", /:6: external uses "actions\/checkout@v4"/);
+  const commentContainerErrors = verifyPins(
+    "jobs:\n  test:\n    container: # comment\n      image: alpine:3\n",
+  );
+  assert.equal(commentContainerErrors.length, 1, commentContainerErrors.join("\n"));
+  assert.match(commentContainerErrors[0] ?? "", /image "alpine:3"/);
+});
 
 nodeTest(
   "workflow queue verification requires exactly one top-level concurrency.queue: max",

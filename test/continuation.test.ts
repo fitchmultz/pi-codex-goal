@@ -53,6 +53,16 @@ nodeTest("create_goal rejects malformed objectives before replacing a goal", asy
   assert.equal(harness.snapshot().goal?.objective, "keep");
 });
 
+nodeTest("update_goal rejects command-only statuses before changing the goal", async () => {
+  const harness = await createRuntimeHarness();
+  await harness.runTool("create_goal", { objective: "keep" });
+  await assert.rejects(
+    harness.runTool("update_goal", { status: "paused" }),
+    /Status must be complete, blocked, or waiting/,
+  );
+  assert.equal(harness.snapshot().goal?.status, "active");
+});
+
 nodeTest("aborted turns pause goals and do not queue continuation", async () => {
   const harness = await createRuntimeHarness();
   await harness.runCommand("ship it");
@@ -171,6 +181,44 @@ nodeTest("session resume prompt can reactivate a paused goal", async () => {
   assert.match(content, /<untrusted_objective>/);
   assert.doesNotMatch(content, /pi_goal_delivery|pi_goal_continuation/);
 });
+
+for (const [dialog, action] of [
+  ["resume", "shutdown"],
+  ["replace", "shutdown"],
+  ["replace", "clear"],
+] as const) {
+  nodeTest(
+    `${action} cancels a pending ${dialog} confirmation and ignores late approval`,
+    async () => {
+      const harness = await createRuntimeHarness();
+      await harness.runCommand("original");
+      await harness.runCommand("pause");
+      harness.clearSentMessages();
+      const answer = Promise.withResolvers<boolean>();
+      let signal: AbortSignal | undefined;
+      harness.ui.confirm = (_title, _message, options) => {
+        signal = options?.signal;
+        return answer.promise;
+      };
+      const pending =
+        dialog === "resume"
+          ? harness.emit("session_start", { type: "session_start", reason: "resume" })
+          : harness.runCommand("replacement");
+      if (action === "shutdown") {
+        await harness.emit("session_shutdown", sessionShutdownEvent());
+      } else {
+        await harness.runCommand("clear");
+      }
+      const beforeApproval = harness.snapshot();
+      answer.resolve(true);
+      await pending;
+      assert.deepEqual(harness.snapshot(), beforeApproval);
+      assert.equal(beforeApproval.goal?.status, action === "clear" ? undefined : "paused");
+      assert.equal(harness.sentMessages.length, 0);
+      assert.equal(signal?.aborted, true);
+    },
+  );
+}
 
 nodeTest("completed turns count input plus output and continue active goals", async () => {
   const harness = await createRuntimeHarness();

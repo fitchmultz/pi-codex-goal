@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
+import { fixture } from "./support/native-fixture.ts";
 import { testUi } from "./support/sdk-fixture.ts";
 import { goalDeliveryDetails, createGoalDeliveries } from "../src/goal-delivery.ts";
 
@@ -12,7 +13,12 @@ import {
 } from "../src/commands.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { applyUsage, updateGoalStatus } from "../src/state.ts";
-import { CUSTOM_ENTRY_TYPE, type GoalEntrySource, type ThreadGoal } from "../src/types.ts";
+import {
+  CUSTOM_ENTRY_TYPE,
+  MAX_OBJECTIVE_CHARS,
+  type GoalEntrySource,
+  type ThreadGoal,
+} from "../src/types.ts";
 
 type SendMessage = ExtensionAPI["sendMessage"];
 
@@ -37,6 +43,7 @@ function createHarness() {
 
   const deliveries = createGoalDeliveries(pi, () => goal);
   const host: CommandHost = {
+    getGenerationSignal: deliveries.getGenerationSignal,
     getGoal: () => goal,
     setGoal(nextGoal: ThreadGoal, _source: GoalEntrySource) {
       goal = nextGoal;
@@ -278,3 +285,39 @@ nodeTest("/goal resume does not restart an over-budget budget-limited goal", asy
   assert.equal(harness.goal.status, "budgetLimited");
   assert.equal(harness.sentMessages.length, 0);
 });
+
+nodeTest(
+  "/goal command rejects an oversized objective before confirmation on a real Pi session",
+  async (t) => {
+    const h = await fixture(t);
+    const initial = h.goal();
+    assert.ok(initial);
+    let confirmCalls = 0;
+    const notices: Array<{ message: string; type: "info" | "warning" | "error" | undefined }> = [];
+
+    h.session.extensionRunner.setUIContext(
+      {
+        ...h.session.extensionRunner.getUIContext(),
+        confirm: async () => {
+          confirmCalls += 1;
+          return true;
+        },
+        notify(message, type) {
+          notices.push({ message, type });
+        },
+      },
+      "tui",
+    );
+
+    await h.session.prompt(`/goal ${"x".repeat(MAX_OBJECTIVE_CHARS + 1)}`);
+
+    assert.equal(confirmCalls, 0);
+    assert.deepEqual(notices.at(-1), {
+      message: `Objective must be ${MAX_OBJECTIVE_CHARS} characters or fewer.`,
+      type: "error",
+    });
+    assert.equal(h.goal()?.goalId, initial.goalId);
+    assert.equal(h.goal()?.objective, initial.objective);
+    assert.equal(h.faux.state.callCount, 0);
+  },
+);

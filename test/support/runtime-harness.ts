@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Value } from "typebox/value";
-import { mock } from "node:test";
+import { after, mock } from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import {
   createEventBus,
@@ -126,7 +126,10 @@ type HarnessContext = ExtensionCommandContext &
   };
 
 export async function createRuntimeHarness(options: HarnessOptions = {}): Promise<RuntimeHarness> {
+  const teardown = new AsyncDisposableStack();
+  after(() => teardown.disposeAsync());
   const eventBus = createEventBus();
+  teardown.defer(() => eventBus.clear());
   const loader = new DefaultResourceLoader({
     cwd: "/tmp",
     agentDir: "/tmp/pi-goal-harness",
@@ -140,7 +143,9 @@ export async function createRuntimeHarness(options: HarnessOptions = {}): Promis
     extensionFactories: [goalExtension],
   });
   await loader.reload();
-  return new RuntimeHarness(loader, eventBus, options);
+  const harness = new RuntimeHarness(loader, eventBus, options);
+  teardown.defer(() => harness.shutdown("quit"));
+  return harness;
 }
 
 export class RuntimeHarness {
@@ -152,6 +157,7 @@ export class RuntimeHarness {
   private readonly loader: DefaultResourceLoader;
   private readonly eventBus: EventBusController;
   private extension: Extension;
+  private shutdownEmitted = false;
   private entryIndex = 0;
   private readonly runtime: {
     abortCount: number;
@@ -252,7 +258,14 @@ export class RuntimeHarness {
     runtime.getThinkingLevel = () => "medium";
   }
 
+  async shutdown(reason: "reload" | "quit"): Promise<void> {
+    if (!this.shutdownEmitted) {
+      await this.emit("session_shutdown", sessionShutdownEvent(reason));
+    }
+  }
+
   async reloadSession(reason: "startup" | "reload" | "resume" = "startup"): Promise<void> {
+    await this.shutdown("reload");
     this.eventBus.clear();
     await this.loader.reload();
     this.extension = this.loadedExtension();
@@ -267,6 +280,11 @@ export class RuntimeHarness {
   }
 
   async emit(event: string, payload: object): Promise<unknown[]> {
+    if (event === "session_shutdown") {
+      this.shutdownEmitted = true;
+    } else if (event === "session_start") {
+      this.shutdownEmitted = false;
+    }
     const results: unknown[] = [];
     for (const handler of this.extension.handlers.get(event) ?? []) {
       results.push(await handler(payload, this.context));

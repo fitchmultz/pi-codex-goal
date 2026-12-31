@@ -420,7 +420,14 @@ class ProbeSession:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog=PROG, description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        description=__doc__,
+        epilog=(
+            "Writes the JSON probe report to stdout (and report.json) and diagnostics to stderr. "
+            "Exits 0 on pass, 1 on probe failure, 2 on invalid arguments, and 128+signal on interruption."
+        ),
+    )
     parser.add_argument(
         "--host",
         type=Path,
@@ -437,7 +444,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--source",
         type=Path,
         default=Path(__file__).resolve().parent.parent,
-        help="Path to the pi-codex-goal directory containing extensions/index.ts.",
+        help="Path to the pi-codex-goal directory containing extensions/index.ts (default: repository root).",
     )
     parser.add_argument(
         "--output",
