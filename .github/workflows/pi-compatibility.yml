@@ -101,12 +101,21 @@ jobs:
               exit 1
               ;;
           esac
+          dl_dir=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            trap '' INT TERM
+            if [[ -n "$dl_dir" ]] && ! rm -rf -- "$dl_dir" && (( status == 0 )); then
+              status=1
+            fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
           tool_dir="$(mktemp -d "$RUNNER_TEMP/quality-tools.XXXXXXXX")"
           dl_dir="$(mktemp -d "$RUNNER_TEMP/quality-downloads.XXXXXXXX")"
-          cleanup() {
-            rm -rf -- "$dl_dir"
-          }
-          trap cleanup EXIT INT TERM
           fetch() {
             curl --proto '=https' --proto-redir '=https' --tlsv1.2 \
               --connect-timeout 30 --max-time 120 -fsSL --retry 3 --retry-delay 2 \
