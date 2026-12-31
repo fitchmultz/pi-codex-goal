@@ -109,7 +109,7 @@ class SessionEventHandlers {
     this.deps.providerLimitAutoResume.clear();
     this.deps.clearActiveAccounting();
     this.deps.stateController.reloadFromSession(ctx);
-    this.deps.continuation.restoreCompactionRefresh(ctx.sessionManager.getBranch());
+    this.deps.continuation.clearDroppedGoalStart();
     this.deps.goalAccounting.beginAccounting();
     if (this.pauseRestoredOverflow(ctx)) {
       return;
@@ -135,7 +135,7 @@ class SessionEventHandlers {
     this.deps.providerLimitAutoResume.clear();
     this.deps.clearActiveAccounting();
     this.deps.stateController.reloadFromSession(ctx);
-    this.deps.continuation.restoreCompactionRefresh(ctx.sessionManager.getBranch());
+    this.deps.continuation.clearDroppedGoalStart();
     this.deps.goalAccounting.beginAccounting();
     if (this.pauseRestoredOverflow(ctx)) {
       return;
@@ -160,7 +160,6 @@ class SessionEventHandlers {
   }) satisfies ExtensionHandler<SessionBeforeCompactEvent>;
 
   onSessionCompact = (async (event, ctx) => {
-    this.deps.continuation.requireFullGoal();
     if (
       runStaleQueuedWorkPlan(
         this.deps.runtimeState.staleQueuedWorkGuard.planSessionCompact(),

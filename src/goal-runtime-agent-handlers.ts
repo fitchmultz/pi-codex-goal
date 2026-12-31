@@ -31,7 +31,7 @@ export function createAgentEventHandlers(
 
     onAgentEnd: (async (event, ctx) => {
       if (deps.deliveries.retireQueued()) {
-        continuation.requireFullGoal();
+        continuation.noteDroppedGoalStart();
       }
       continuation.clearContinuationState();
       if (

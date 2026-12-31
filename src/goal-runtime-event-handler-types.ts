@@ -12,7 +12,6 @@ import type {
   SessionBeforeCompactEvent,
   SessionCompactEvent,
   SessionCompactFailedEvent,
-  SessionEntry,
   SessionShutdownEvent,
   SessionStartEvent,
   SessionTreeEvent,
@@ -62,9 +61,12 @@ export interface GoalRuntimeContinuationPort {
   clearContinuationTimer: () => void;
   clearPostCompactContinuationFallback: () => void;
   markContinuationQueued: (goalId: string) => void;
-  requireFullGoal: () => void;
-  restoreCompactionRefresh: (branch: readonly SessionEntry[]) => void;
-  fullPromptForDelivery: (goalId: string) => string | null;
+  noteDroppedGoalStart: () => void;
+  clearDroppedGoalStart: () => void;
+  fullPromptForDelivery: (
+    goalId: string,
+    journal: Pick<ExtensionContext["sessionManager"], "getBranch">,
+  ) => string | null;
   maybeContinue: (ctx: ExtensionContext, duringAgentEnd?: boolean) => void;
   maybeContinueAfterCurrentEvent: (ctx: ExtensionContext) => void;
   maybeContinueAfterPostCompactFallback: (
@@ -154,7 +156,7 @@ export interface GoalRuntimeAgentHandlerContext extends StaleQueuedWorkEffectCon
     | "maybeContinue"
     | "clearContinuationState"
     | "maybeContinueAfterCurrentEvent"
-    | "requireFullGoal"
+    | "noteDroppedGoalStart"
   >;
   goalAccounting: Pick<GoalAccountingPort, "accountProgress">;
   recoveryRuntime: Pick<
@@ -187,8 +189,7 @@ export interface GoalRuntimeSessionHandlerContext extends StaleQueuedWorkEffectC
     | "maybeContinue"
     | "maybeContinueAfterCurrentEvent"
     | "maybeContinueAfterPostCompactFallback"
-    | "requireFullGoal"
-    | "restoreCompactionRefresh"
+    | "clearDroppedGoalStart"
   >;
   goalAccounting: GoalAccountingPort;
   recoveryRuntime: Pick<RecoveryRuntimePort, "onSessionCompact">;

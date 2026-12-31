@@ -16,6 +16,7 @@ import {
   type ExtensionCommandContext,
   type ExtensionContext,
   type ExtensionToolContext,
+  type SessionCompactEvent,
   type SessionMessageEntry,
 } from "@earendil-works/pi-coding-agent";
 
@@ -85,7 +86,7 @@ export function sessionBeforeCompactEvent(options: CompactionEventOptions = {}):
   };
 }
 
-export function sessionCompactEvent(options: CompactionEventOptions = {}): object {
+export function sessionCompactEvent(options: CompactionEventOptions = {}): SessionCompactEvent {
   const summary = options.summary ?? "compact summary";
   const tokensBefore = options.tokensBefore ?? 100;
   return {
