@@ -179,27 +179,157 @@ nodeTest("workflow pin verification accepts local, commit SHA, and digest refere
   assert.deepEqual(verifyPins(source), []);
 });
 
-nodeTest("shared reusable workflows use one automation commit across files", () => {
+function checkoutSource(
+  ref: string | undefined,
+  repository = '"  FitchMultz/.GitHub  "',
+  action = "Actions/Checkout",
+): string {
+  return [
+    "jobs:",
+    "  test:",
+    "    steps:",
+    `      - uses: ${action}@${"c".repeat(40)}`,
+    "        with:",
+    `          Repository: ${repository}`,
+    ...(ref === undefined ? [] : [`          Ref: ${ref}`]),
+  ].join("\n");
+}
+
+nodeTest("shared reusable workflows and checkouts use one automation commit across files", () => {
   const versionPath = ".github/workflows/npm-version.yml";
   const releasePath = ".github/workflows/npm-release.yml";
   const first = "a".repeat(40);
   const second = "b".repeat(40);
-  const sources = (planSha: string) =>
+  const sources = (planSha: string, checkoutRef = first) =>
     [
       [
         versionPath,
-        `jobs: { bump: { uses: fitchmultz/.github/.github/workflows/bump.yml@${first} } }`,
+        [
+          "jobs:",
+          `  bump: { uses: FitchMultz/.GitHub/.github/workflows/bump.yml@${first} }`,
+          `  other: { uses: fitchmultz/.github/.github/Workflows/other.yml@${second} }`,
+        ].join("\n"),
       ],
       [
         releasePath,
         `jobs: { plan: { uses: fitchmultz/.github/.github/workflows/plan.yml@${planSha} } }`,
       ],
+      [workflowPath, checkoutSource(checkoutRef)],
     ] as const;
 
   assert.deepEqual(verifyWorkflowPins(sources(first)), []);
-  assert.deepEqual(verifyWorkflowPins(sources(second)), [
-    `Shared fitchmultz/.github workflows must use the same commit SHA:\n${versionPath}:1: ${first}\n${releasePath}:1: ${second}`,
+  const message =
+    "Shared fitchmultz/.github workflow and checkout refs must use the same commit SHA:";
+  assert.deepEqual(verifyWorkflowPins(sources(first, second)), [
+    `${message}\n${versionPath}:2: ${first}\n${releasePath}:1: ${first}\n${workflowPath}:7: ${second}`,
   ]);
+  assert.deepEqual(verifyWorkflowPins(sources(second)), [
+    `${message}\n${versionPath}:2: ${first}\n${releasePath}:1: ${second}\n${workflowPath}:7: ${first}`,
+  ]);
+  for (const ref of [
+    "${{ needs.resolve.outputs.automation-ref }}",
+    "${{ needs.plan.outputs.automation-ref }}",
+  ]) {
+    assert.deepEqual(verifyWorkflowPins(sources(first, ref)), []);
+  }
+});
+
+nodeTest("shared checkouts require an explicit automation ref", () => {
+  for (const ref of [
+    undefined,
+    "main",
+    "a".repeat(39),
+    "A".repeat(40),
+    "${{ inputs.automation-ref || github.sha }}",
+  ]) {
+    const errors = verifyPins(checkoutSource(ref));
+    assert.equal(errors.length, 1, `ref ${String(ref)}: ${errors.join("\n")}`);
+    assert.match(errors[0] ?? "", /:[67]: .*ref.*40-char lowercase commit SHA/);
+  }
+  assert.deepEqual(verifyPins(checkoutSource("main", "third-party/project")), []);
+  assert.deepEqual(
+    verifyPins(checkoutSource("main", "FitchMultz/.GitHub", "actions/checkout/other")),
+    [],
+  );
+});
+
+nodeTest("shared checkouts cannot use an optional workflow input as the automation ref", () => {
+  const source = [
+    "on:",
+    "  pull_request:",
+    "  workflow_call:",
+    "    inputs:",
+    "      automation-ref: { type: string, default: '' }",
+    checkoutSource("${{ inputs.automation-ref }}"),
+  ].join("\n");
+  assert.match(verifyPins(source).join("\n"), /:12: .*checkout ref.*required workflow_call input/);
+});
+
+nodeTest("reusable workflow caller inputs stay aligned with the shared automation commit", () => {
+  const current = "a".repeat(40);
+  const stale = "b".repeat(40);
+  const qualificationPath = ".github/workflows/release-qualification.yml";
+  const callee = [
+    "on:",
+    "  workflow_call:",
+    "    inputs:",
+    "      automation-ref: { required: true, type: string }",
+    checkoutSource("${{ inputs.automation-ref }}"),
+  ].join("\n");
+  const verifyCaller = (target: string, input: string, inputName = "automation-ref") =>
+    verifyWorkflowPins([
+      [
+        workflowPath,
+        [
+          "on:",
+          "  workflow_call:",
+          "    inputs: { automation-ref: { type: string, default: '' } }",
+          "jobs:",
+          `  plan: { uses: fitchmultz/.github/.github/workflows/plan.yml@${current} }`,
+          "  qualify:",
+          "    needs: plan",
+          `    uses: ${target}`,
+          "    with:",
+          `      ${inputName}: ${input}`,
+          "  other:",
+          `    steps: [{ uses: third-party/action@${current}, with: { automation-ref: main } }]`,
+          "  resolve:",
+          `    uses: fitchmultz/.github/.github/workflows/resolve-hosts.yml@${current}`,
+          "    with:",
+          "      automation-ref: ${{ inputs.automation-ref }}",
+        ].join("\n"),
+      ],
+      [qualificationPath, callee],
+    ]);
+  for (const target of [
+    `./${qualificationPath}`,
+    `FitchMultz/.GitHub/.github/workflows/qualify.yml@${current}`,
+  ]) {
+    assert.deepEqual(verifyCaller(target, `"${current}"`), []);
+    for (const name of ["automation-ref", "AUTOMATION-REF"]) {
+      const errors = verifyCaller(target, `"${stale}"`, name);
+      assert.equal(errors.length, 1, `${target} ${name}: ${errors.join("\n")}`);
+      assert.match(errors[0] ?? "", new RegExp(`:10: ${stale}`));
+    }
+    assert.deepEqual(verifyCaller(target, "${{ needs.plan.outputs.automation-ref }}"), []);
+    assert.match(
+      verifyCaller(target, "main").join("\n"),
+      /:10: .*automation-ref.*lowercase commit SHA/,
+    );
+  }
+  const optionalInput = "${{ inputs.automation-ref }}";
+  assert.match(
+    verifyCaller(`./${qualificationPath}`, optionalInput).join("\n"),
+    /:10: .*automation-ref.*required workflow_call input/,
+  );
+  assert.deepEqual(
+    verifyCaller(`FitchMultz/.GitHub/.github/workflows/qualify.yml@${current}`, optionalInput),
+    [],
+  );
+  assert.deepEqual(
+    verifyCaller(`third-party/project/.github/workflows/qualify.yml@${current}`, "main"),
+    [],
+  );
 });
 
 nodeTest("workflow pin verification rejects mutable refs and unpinned container images", () => {

@@ -24,8 +24,12 @@ const QUEUE_MESSAGE =
   'unexpected key "queue" for "concurrency" section. expected one of "cancel-in-progress", "group"';
 
 const COMMIT_SHA_PIN_RE = /^[^@\s]+@[0-9a-f]{40}$/;
-const SHARED_WORKFLOW_PIN_RE =
-  /^fitchmultz\/\.github\/\.github\/workflows\/[^/@\s]+@([0-9a-f]{40})$/i;
+const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+const SHARED_REPOSITORY = "fitchmultz/.github";
+const REUSABLE_WORKFLOW_RE =
+  /^(?:\.\/|([^/]+\/[^/]+)\/)\.github\/workflows\/[^/@\s]+(?:@([0-9a-f]{40}))?$/;
+const AUTOMATION_REF_EXPRESSION_RE =
+  /^\$\{\{\s*(needs\.(?:resolve|plan)\.outputs|inputs)\.automation-ref\s*\}\}$/;
 const DOCKER_DIGEST_PIN_RE = /^docker:\/\/[^@\s]+@sha256:[0-9a-f]{64}$/;
 const IMAGE_DIGEST_PIN_RE = /^[^@\s]+@sha256:[0-9a-f]{64}$/;
 const SHELL_EXT_RE = /\.(?:sh|bash)$/;
@@ -51,6 +55,10 @@ function mappingEntries(node: unknown): Pair<Node, Node>[] {
 
 function mappingEntry(node: unknown, name: string): Pair<Node, Node> | undefined {
   return mappingEntries(node).find(({ key }) => scalarString(key) === name);
+}
+
+function inputEntry(node: unknown, name: string): Pair<Node, Node> | undefined {
+  return mappingEntries(node).find(({ key }) => scalarString(key)?.toLowerCase() === name);
 }
 
 function nodeLine(lineCounter: LineCounter, node: Node): number {
@@ -89,12 +97,12 @@ function validateImageValue(
   return `${filePath}:${String(lineNumber)}: container/service image "${value}" must be pinned to a @sha256:<64-hex> digest`;
 }
 
-type SharedWorkflowPin = { readonly location: string; readonly sha: string };
+type SharedAutomationPin = { readonly location: string; readonly sha: string };
 
 function verifyWorkflowFilePins(
   filePath: string,
   source: string,
-  sharedWorkflowPins: SharedWorkflowPin[],
+  sharedAutomationPins: SharedAutomationPin[],
 ): string[] {
   const lineCounter = new LineCounter();
   const doc = parseDocument(source, { lineCounter, prettyErrors: false });
@@ -111,31 +119,95 @@ function verifyWorkflowFilePins(
   const checkPin = (
     entry: Pair<Node, Node> | undefined,
     validate: typeof validateUsesValue,
+  ): string | undefined => {
+    if (entry === undefined) {
+      return;
+    }
+    const value = scalarString(resolveAlias(entry.value)) ?? "";
+    const error = validate(filePath, nodeLine(lineCounter, entry.key), value);
+    if (error !== undefined) {
+      errors.push(error);
+    }
+    return value;
+  };
+  const automationInputIsRequired = (): boolean => {
+    const triggers = resolveAlias(mappingEntry(doc.contents, "on")?.value);
+    const call = resolveAlias(mappingEntry(triggers, "workflow_call")?.value);
+    const inputs = resolveAlias(mappingEntry(call, "inputs")?.value);
+    const input = resolveAlias(inputEntry(inputs, "automation-ref")?.value);
+    const required = resolveAlias(mappingEntry(input, "required")?.value);
+    return isScalar(required) && required.value === true;
+  };
+  const checkAutomationRef = (
+    key: Node,
+    value: Node | null | undefined,
+    kind: "local-caller" | "shared-caller" | "checkout",
   ): void => {
-    if (entry !== undefined) {
-      const error = validate(
-        filePath,
-        nodeLine(lineCounter, entry.key),
-        scalarString(resolveAlias(entry.value)) ?? "",
+    const ref = scalarString(resolveAlias(value)) ?? "";
+    const location = `${filePath}:${String(nodeLine(lineCounter, key))}`;
+    if (COMMIT_SHA_RE.test(ref)) {
+      sharedAutomationPins.push({ location, sha: ref });
+      return;
+    }
+    const scope = AUTOMATION_REF_EXPRESSION_RE.exec(ref)?.[1];
+    const label =
+      kind === "checkout"
+        ? `actions/checkout ref for ${SHARED_REPOSITORY}`
+        : "reusable workflow with.automation-ref";
+    if (scope === undefined) {
+      errors.push(
+        `${location}: ${label} must be a 40-char lowercase commit SHA or a supported automation-ref expression`,
       );
-      if (error !== undefined) {
-        errors.push(error);
-      }
+    } else if (kind !== "shared-caller" && scope === "inputs" && !automationInputIsRequired()) {
+      errors.push(
+        `${location}: ${label} may use inputs.automation-ref only for a required workflow_call input`,
+      );
     }
   };
-  const validateReusableWorkflow: typeof validateUsesValue = (path, line, value) => {
-    const error = validateUsesValue(path, line, value);
-    const sha = SHARED_WORKFLOW_PIN_RE.exec(value)?.[1];
-    if (error === undefined && sha !== undefined) {
-      sharedWorkflowPins.push({ location: `${path}:${String(line)}`, sha });
+  const checkReusableWorkflow = (job: Node | null | undefined): void => {
+    const uses = mappingEntry(job, "uses");
+    if (uses === undefined) {
+      return;
     }
-    return error;
+    const match = REUSABLE_WORKFLOW_RE.exec(checkPin(uses, validateUsesValue) ?? "");
+    if (match === null) {
+      return;
+    }
+    const [, repository, sha] = match;
+    if (repository !== undefined) {
+      if (repository.toLowerCase() !== SHARED_REPOSITORY || sha === undefined) {
+        return;
+      }
+      const location = `${filePath}:${String(nodeLine(lineCounter, uses.key))}`;
+      sharedAutomationPins.push({ location, sha });
+    }
+    const inputs = resolveAlias(mappingEntry(job, "with")?.value);
+    const ref = inputEntry(inputs, "automation-ref");
+    if (ref !== undefined) {
+      checkAutomationRef(
+        ref.key,
+        ref.value,
+        repository === undefined ? "local-caller" : "shared-caller",
+      );
+    }
+  };
+  const checkSharedCheckoutRef = (step: Node | null | undefined): void => {
+    const inputs = resolveAlias(mappingEntry(step, "with")?.value);
+    const repository = inputEntry(inputs, "repository");
+    if (
+      repository === undefined ||
+      scalarString(resolveAlias(repository.value))?.trim().toLowerCase() !== SHARED_REPOSITORY
+    ) {
+      return;
+    }
+    const ref = inputEntry(inputs, "ref");
+    checkAutomationRef((ref ?? repository).key, ref?.value, "checkout");
   };
 
   const jobs = resolveAlias(mappingEntry(doc.contents, "jobs")?.value);
   for (const { value } of mappingEntries(jobs)) {
     const job = resolveAlias(value);
-    checkPin(mappingEntry(job, "uses"), validateReusableWorkflow);
+    checkReusableWorkflow(job);
 
     const container = mappingEntry(job, "container");
     const containerValue = resolveAlias(container?.value);
@@ -152,7 +224,11 @@ function verifyWorkflowFilePins(
     const steps = resolveAlias(mappingEntry(job, "steps")?.value);
     if (isSeq<Node>(steps)) {
       for (const step of steps.items) {
-        checkPin(mappingEntry(resolveAlias(step), "uses"), validateUsesValue);
+        const stepNode = resolveAlias(step);
+        const uses = checkPin(mappingEntry(stepNode, "uses"), validateUsesValue);
+        if (uses !== undefined && /^actions\/checkout@/i.test(uses)) {
+          checkSharedCheckoutRef(stepNode);
+        }
       }
     }
   }
@@ -161,15 +237,15 @@ function verifyWorkflowFilePins(
 }
 
 export function verifyWorkflowPins(workflows: Iterable<readonly [string, string]>): string[] {
-  const sharedWorkflowPins: SharedWorkflowPin[] = [];
+  const sharedAutomationPins: SharedAutomationPin[] = [];
   const errors: string[] = [];
   for (const [path, source] of workflows) {
-    errors.push(...verifyWorkflowFilePins(path, source, sharedWorkflowPins));
+    errors.push(...verifyWorkflowFilePins(path, source, sharedAutomationPins));
   }
-  if (new Set(sharedWorkflowPins.map(({ sha }) => sha)).size > 1) {
-    const locations = sharedWorkflowPins.map(({ location, sha }) => `${location}: ${sha}`);
+  if (new Set(sharedAutomationPins.map(({ sha }) => sha)).size > 1) {
+    const locations = sharedAutomationPins.map(({ location, sha }) => `${location}: ${sha}`);
     errors.push(
-      `Shared fitchmultz/.github workflows must use the same commit SHA:\n${locations.join("\n")}`,
+      `Shared ${SHARED_REPOSITORY} workflow and checkout refs must use the same commit SHA:\n${locations.join("\n")}`,
     );
   }
   return errors;
