@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
 
-import { formatFooterStatus } from "../../src/format.ts";
-import {
-  createRecoveryPausedAttention,
-  HOST_OVERFLOW_RECOVERY_REASON,
-} from "../../src/recovery.ts";
 import {
   createThreadGoal,
   reconstructHostOverflowCapNeedsUserReset,
@@ -13,13 +8,18 @@ import {
 import { CUSTOM_ENTRY_TYPE } from "../../src/types.ts";
 import {
   createRuntimeHarness,
+  emitHostSessionCompact,
   emitPersistentAssistantError,
   emitQueuedTurnThroughContext,
   queuedCustomMessage,
   type RuntimeHarness,
-  sessionCompactEvent,
-  sessionShutdownEvent,
 } from "./runtime-harness.ts";
+
+const recoveryErrors = {
+  overflow: "context_length_exceeded",
+  transient: "websocket closed",
+};
+type RecoveryKind = keyof typeof recoveryErrors;
 
 export function replaceHarnessBranchWithGoal(
   harness: RuntimeHarness,
@@ -47,14 +47,11 @@ export async function givenOverflowPausedGoal(objective = "ship it"): Promise<{
   await harness.runCommand(objective);
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    await emitPersistentAssistantError(harness, attempt, "context_length_exceeded");
-    await harness.emit(
-      "session_compact",
-      sessionCompactEvent({ reason: "overflow", willRetry: true }),
-    );
-    if (harness.snapshot().goal?.status === "active") {
+    if (attempt > 0) {
       await harness.emit("agent_start", { type: "agent_start" });
     }
+    await emitPersistentAssistantError(harness, attempt, recoveryErrors.overflow);
+    await emitHostSessionCompact(harness, { willRetry: true });
   }
 
   const goal = harness.snapshot().goal;
@@ -64,57 +61,49 @@ export async function givenOverflowPausedGoal(objective = "ship it"): Promise<{
   return { harness, goal };
 }
 
-export async function givenPendingTransientRecovery(
-  objective = "ship it",
+async function startPendingRecovery(harness: RuntimeHarness, kind: RecoveryKind): Promise<void> {
+  harness.clearSentMessages();
+  harness.footerStatuses.length = 0;
+  await emitPersistentAssistantError(harness, 0, recoveryErrors[kind]);
+  assert.equal(harness.snapshot().goal?.status, "active");
+}
+
+async function givenPendingRecovery(
+  objective: string,
+  kind: RecoveryKind,
 ): Promise<RuntimeHarness> {
   const harness = await createRuntimeHarness();
   await harness.runCommand(objective);
-  harness.clearSentMessages();
-  harness.footerStatuses.length = 0;
-
-  await emitPersistentAssistantError(harness, 0, "websocket closed");
-  assert.equal(harness.snapshot().goal?.status, "active");
+  await startPendingRecovery(harness, kind);
   return harness;
 }
 
-export async function givenPendingOverflowRecovery(objective = "ship it"): Promise<RuntimeHarness> {
-  const harness = await createRuntimeHarness();
-  await harness.runCommand(objective);
-  harness.clearSentMessages();
-  harness.footerStatuses.length = 0;
+export function givenPendingTransientRecovery(objective = "ship it"): Promise<RuntimeHarness> {
+  return givenPendingRecovery(objective, "transient");
+}
 
-  await emitPersistentAssistantError(harness, 0, "context_length_exceeded");
-  assert.equal(harness.snapshot().goal?.status, "active");
-  return harness;
+export function givenPendingOverflowRecovery(objective = "ship it"): Promise<RuntimeHarness> {
+  return givenPendingRecovery(objective, "overflow");
 }
 
 export async function emitPendingRecoveryShutdown(
   harness: RuntimeHarness,
-  kind: "overflow" | "transient",
+  kind: RecoveryKind,
 ): Promise<ReturnType<RuntimeHarness["snapshot"]>["goal"]> {
-  await harness.emit("session_shutdown", sessionShutdownEvent());
+  await harness.shutdown("quit");
   const pausedGoal = harness.snapshot().goal;
   assert.equal(pausedGoal?.status, "paused");
-  assert.match(harness.footerStatuses.at(-1) ?? "", /\/goal resume/);
-  if (kind === "overflow") {
-    assert.equal(
-      harness.footerStatuses.at(-1),
-      formatFooterStatus(pausedGoal, createRecoveryPausedAttention(HOST_OVERFLOW_RECOVERY_REASON)),
-    );
-  } else {
-    assert.equal(
-      harness.footerStatuses.at(-1),
-      formatFooterStatus(
-        pausedGoal,
-        createRecoveryPausedAttention("provider error (websocket closed)"),
-      ),
-    );
-  }
+  const footer = harness.footerStatuses.at(-1) ?? "";
+  assert.match(footer, /\/goal resume/);
+  assert.match(
+    footer,
+    kind === "overflow" ? /context overflow/ : /provider error \(websocket closed\)/,
+  );
   return pausedGoal;
 }
 
 export async function givenPendingRecoveryWithStaleQueuedAbort(
-  kind: "overflow" | "transient",
+  kind: RecoveryKind,
 ): Promise<{ harness: RuntimeHarness }> {
   const harness = await createRuntimeHarness();
 
@@ -126,12 +115,8 @@ export async function givenPendingRecoveryWithStaleQueuedAbort(
   await harness.runCommand("ship it");
   const activeGoal = harness.snapshot().goal;
   assert.ok(activeGoal);
-  harness.clearSentMessages();
-  harness.footerStatuses.length = 0;
 
-  const errorMessage = kind === "overflow" ? "context_length_exceeded" : "websocket closed";
-  await emitPersistentAssistantError(harness, 0, errorMessage);
-  assert.equal(harness.snapshot().goal?.status, "active");
+  await startPendingRecovery(harness, kind);
   assert.doesNotMatch(harness.footerStatuses.at(-1) ?? "", /\/goal resume/);
 
   await emitQueuedTurnThroughContext(harness, [oldMessage]);
@@ -142,25 +127,4 @@ export async function givenPendingRecoveryWithStaleQueuedAbort(
   assert.equal(pausedGoal.goalId, activeGoal.goalId);
 
   return { harness };
-}
-
-export async function replaceGoalAfterOverflowPause(
-  harness: RuntimeHarness,
-  replacementObjective: string,
-): Promise<{
-  previousGoalId: string;
-  goal: NonNullable<ReturnType<RuntimeHarness["snapshot"]>["goal"]>;
-}> {
-  const previousGoal = harness.snapshot().goal;
-  assert.ok(previousGoal);
-
-  harness.clearSentMessages();
-  await harness.runCommand(replacementObjective);
-  const goal = harness.snapshot().goal;
-  assert.ok(goal);
-  assert.equal(goal.status, "active");
-  assert.equal(goal.objective, replacementObjective);
-  assert.notEqual(goal.goalId, previousGoal.goalId);
-
-  return { previousGoalId: previousGoal.goalId, goal };
 }

@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mock, test as nodeTest, type TestContext } from "node:test";
+import { test as nodeTest, type TestContext } from "node:test";
 
 import {
   createAssistantMessageEventStream,
+  fauxProvider,
+  fauxToolCall,
   InMemoryCredentialStore,
   type AssistantMessage,
   type StreamFunction,
@@ -25,6 +27,7 @@ import { reconstructGoal } from "../src/state.ts";
 import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
 import { deferSessionShutdown } from "./support/native-fixture.ts";
+import { withBudgetPolicyEnv } from "./support/package-fixture.ts";
 
 async function createIsolatedSession(t: TestContext, modelId: string): Promise<AgentSession> {
   const teardown = new AsyncDisposableStack();
@@ -56,23 +59,17 @@ async function createIsolatedSession(t: TestContext, modelId: string): Promise<A
     noPromptTemplates: true,
     extensionFactories: [goalExtension],
   });
-  await loader.reload();
+  await withBudgetPolicyEnv(undefined, () => loader.reload());
+
+  const model = fauxProvider({
+    provider: "sdk-smoke",
+    models: [{ id: modelId, contextWindow: 1_000_000, maxTokens: 1_000 }],
+  }).getModel();
 
   const { session } = await createAgentSession({
     cwd,
     agentDir,
-    model: {
-      provider: "sdk-smoke",
-      id: modelId,
-      name: `SDK ${modelId}`,
-      api: "openai-completions",
-      baseUrl: "http://localhost",
-      reasoning: false,
-      input: ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-      contextWindow: 1_000_000,
-      maxTokens: 1_000,
-    },
+    model,
     modelRuntime,
     noTools: "builtin",
     resourceLoader: loader,
@@ -118,62 +115,65 @@ function assistantResponse(
 }
 
 function goalIdFromToolResult(result: unknown): string {
-  assert.ok(isRecord(result));
-  const { details } = result;
-  assert.ok(isRecord(details));
-  const { goal } = details;
-  assert.ok(isRecord(goal));
-  const { goalId } = goal;
+  assert.ok(isRecord(result) && isRecord(result["details"]) && isRecord(result["details"]["goal"]));
+  const { goalId } = result["details"]["goal"];
   if (typeof goalId !== "string") {
     assert.fail("Expected tool result goal id.");
   }
   return goalId;
 }
 
-nodeTest("SDK completion report includes its calling response exactly once", async (t) => {
-  const session = await createIsolatedSession(t, "completion");
-  let requests = 0;
-  session.agent.streamFunction = (model) => {
-    requests += 1;
-    if (requests > 2) {
-      assert.equal(requests, 3, "completed goals must not queue another continuation");
-      return assistantResponse(model, 7, "Done");
+nodeTest(
+  "SDK registers sequential mutating tools and counts completion calling response once",
+  async (t) => {
+    const session = await createIsolatedSession(t, "completion");
+    const runner = session.extensionRunner;
+    assert.equal(runner.getToolDefinition("get_goal")?.executionMode, undefined);
+    for (const toolName of ["create_goal", "update_goal"]) {
+      assert.equal(runner.getToolDefinition(toolName)?.executionMode, "sequential");
     }
-    return assistantResponse(model, requests === 1 ? 410_000 : 100_000, [
-      {
-        type: "toolCall",
-        id: `call-${requests}`,
-        name: requests === 1 ? "get_goal" : "update_goal",
-        arguments: requests === 1 ? {} : { status: "complete" },
-      },
-    ]);
-  };
 
-  const runner = session.extensionRunner;
-  const createGoal = runner.getToolDefinition("create_goal");
-  assert.ok(createGoal);
-  await createGoal.execute(
-    "create",
-    { objective: "ship it", token_budget: 500_000 },
-    undefined,
-    undefined,
-    runner.createToolContext("create", runner.createContext().signal),
-  );
-  await session.prompt("Complete the goal");
+    let requests = 0;
+    session.agent.streamFunction = (model) => {
+      requests += 1;
+      if (requests > 2) {
+        assert.equal(requests, 3, "completed goals must not queue another continuation");
+        return assistantResponse(model, 7, "Done");
+      }
+      return assistantResponse(model, requests === 1 ? 410_000 : 100_000, [
+        fauxToolCall(
+          requests === 1 ? "get_goal" : "update_goal",
+          requests === 1 ? {} : { status: "complete" },
+          { id: `call-${requests}` },
+        ),
+      ]);
+    };
 
-  const entries = session.sessionManager.getBranch();
-  const goal = reconstructGoal(entries).goal;
-  assert.equal(goal?.status, "complete");
-  assert.equal(goal.usage.tokensUsed, 510_000);
-  const result = entries.find(
-    (entry) =>
-      entry.type === "message" &&
-      entry.message.role === "toolResult" &&
-      entry.message.toolName === "update_goal",
-  );
-  assert.match(JSON.stringify(result), /tokens used: 510,000 of 500,000/);
-  assert.equal(requests, 3);
-});
+    const createGoal = runner.getToolDefinition("create_goal");
+    assert.ok(createGoal);
+    await createGoal.execute(
+      "create",
+      { objective: "ship it", token_budget: 500_000 },
+      undefined,
+      undefined,
+      runner.createToolContext("create", runner.createContext().signal),
+    );
+    await session.prompt("Complete the goal");
+
+    const entries = session.sessionManager.getBranch();
+    const goal = reconstructGoal(entries).goal;
+    assert.equal(goal?.status, "complete");
+    assert.equal(goal.usage.tokensUsed, 510_000);
+    const result = entries.find(
+      (entry) =>
+        entry.type === "message" &&
+        entry.message.role === "toolResult" &&
+        entry.message.toolName === "update_goal",
+    );
+    assert.match(JSON.stringify(result), /tokens used: 510,000 of 500,000/);
+    assert.equal(requests, 3);
+  },
+);
 
 nodeTest(
   "SDK runtime emits a continuation after willRetry compaction when no retry agent starts",
@@ -184,21 +184,17 @@ nodeTest(
       requests += 1;
       if (requests === 1) {
         return assistantResponse(model, 10, [
-          {
-            type: "toolCall",
-            id: "complete-after-retry-fallback",
-            name: "update_goal",
-            arguments: { status: "complete" },
-          },
+          fauxToolCall(
+            "update_goal",
+            { status: "complete" },
+            { id: "complete-after-retry-fallback" },
+          ),
         ]);
       }
       return assistantResponse(model, 5, "Done");
     };
+
     const runner = session.extensionRunner;
-    assert.equal(runner.getToolDefinition("get_goal")?.executionMode, undefined);
-    for (const toolName of ["create_goal", "update_goal"]) {
-      assert.equal(runner.getToolDefinition(toolName)?.executionMode, "sequential");
-    }
     const createGoal = runner.getToolDefinition("create_goal");
     assert.ok(createGoal);
     const result = await createGoal.execute(
@@ -210,7 +206,7 @@ nodeTest(
     );
     const goalId = goalIdFromToolResult(result);
 
-    mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     try {
       await runner.emit({
         type: "session_compact",
@@ -227,9 +223,9 @@ nodeTest(
         reason: "manual",
         willRetry: true,
       });
-      mock.timers.tick(CONTINUATION_RETRY_MS);
+      t.mock.timers.tick(CONTINUATION_RETRY_MS);
     } finally {
-      mock.timers.reset();
+      t.mock.timers.reset();
     }
     await session.waitForIdle();
 
@@ -257,12 +253,11 @@ nodeTest(
       requests += 1;
       if (requests === 1) {
         return assistantResponse(model, 100, [
-          {
-            type: "toolCall",
-            id: "create-misspelled",
-            name: "create_goal",
-            arguments: { objective: "Bounded work", tokens_budget: 500_000 },
-          },
+          fauxToolCall(
+            "create_goal",
+            { objective: "Bounded work", tokens_budget: 500_000 },
+            { id: "create-misspelled" },
+          ),
         ]);
       }
       if (requests > 2) {

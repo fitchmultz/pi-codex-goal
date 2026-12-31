@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mock, test as nodeTest } from "node:test";
+import { test as nodeTest } from "node:test";
 
 import { formatFooterStatus, formatGoalSummary, toToolGoal } from "../src/format.ts";
 import { planGoalTransition } from "../src/goal-transition.ts";
@@ -8,6 +8,7 @@ import {
   continuationPrompt,
   TOOL_PROMPT_GUIDELINES,
 } from "../src/prompts.ts";
+import { CONTINUATION_RETRY_MS, PROVIDER_LIMIT_AUTO_RESUME_MS } from "../src/runtime-config.ts";
 import {
   applyUsage,
   createThreadGoal,
@@ -22,8 +23,6 @@ import {
   assistantMessage,
   createRuntimeHarness,
   emitPersistentAssistantError,
-  fireProviderLimitAutoResume,
-  flushContinuationScheduler,
   goalUserContextMessage,
   queuedCustomMessage,
   sessionCompactEvent,
@@ -105,101 +104,97 @@ nodeTest(
 
 nodeTest(
   "waiting stops continuation/fallback timers and idle accounting without aborting running tools",
-  async () => {
-    mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 100_000 });
-    try {
-      const h = await createRuntimeHarness();
-      await h.runCommand("Integrate reports");
-      const queued = h.sentMessages[0];
-      assert.ok(queued);
-      await h.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
-      mock.timers.tick(2_000);
-      const message = {
-        ...assistantMessage("toolUse", { input: 100, output: 20 }),
-        content: [{ type: "toolCall" as const, id: "wait", name: "update_goal", arguments: wait }],
-      };
-      h.appendMessage(message);
-      await h.emit("session_compact", sessionCompactEvent({ willRetry: true }));
-      await h.runTool("update_goal", wait, "wait");
-      const saved = h.snapshot().goal;
-      assert.equal(saved?.usage.tokensUsed, 120);
-      assert.equal(saved.usage.activeSeconds, 2);
-      assert.equal(saved.waitingReason, reason);
-      h.clearSentMessages();
-      await h.emit("turn_end", { type: "turn_end", turnIndex: 0, message, toolResults: [] });
-      await h.emit("agent_end", { type: "agent_end", messages: [message] });
-      mock.timers.tick(60_000);
-      flushContinuationScheduler();
-      fireProviderLimitAutoResume();
-      assert.deepEqual(h.snapshot().goal, saved);
-      assert.equal(h.sentMessages.length, 0);
-      assert.equal(h.abortCount, 0, "waiting stops future goal work, not live tools");
-      const results = await h.emit("context", {
-        type: "context",
-        messages: [queuedCustomMessage(queued)],
-      });
-      assert.doesNotMatch(
-        JSON.stringify(results),
-        /Continue working toward the active thread goal/,
-      );
-    } finally {
-      mock.timers.reset();
-    }
+  async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 100_000 });
+    const h = await createRuntimeHarness();
+    await h.runCommand("Integrate reports");
+    const queued = h.sentMessages[0];
+    assert.ok(queued);
+    await h.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
+    t.mock.timers.tick(2_000);
+    const message = {
+      ...assistantMessage("toolUse", { input: 100, output: 20 }),
+      content: [{ type: "toolCall" as const, id: "wait", name: "update_goal", arguments: wait }],
+    };
+    h.appendMessage(message);
+    await h.emit("session_compact", sessionCompactEvent({ willRetry: true }));
+    await h.runTool("update_goal", wait, "wait");
+    const saved = h.snapshot().goal;
+    assert.equal(saved?.usage.tokensUsed, 120);
+    assert.equal(saved.usage.activeSeconds, 2);
+    assert.equal(saved.waitingReason, reason);
+    h.clearSentMessages();
+    await h.emit("turn_end", { type: "turn_end", turnIndex: 0, message, toolResults: [] });
+    await h.emit("agent_end", { type: "agent_end", messages: [message] });
+    t.mock.timers.tick(60_000);
+    t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    t.mock.timers.tick(PROVIDER_LIMIT_AUTO_RESUME_MS);
+    assert.deepEqual(h.snapshot().goal, saved);
+    assert.equal(h.sentMessages.length, 0);
+    assert.equal(h.abortCount, 0, "waiting stops future goal work, not live tools");
+    const results = await h.emit("context", {
+      type: "context",
+      messages: [queuedCustomMessage(queued)],
+    });
+    assert.doesNotMatch(JSON.stringify(results), /Continue working toward the active thread goal/);
   },
 );
 
 for (const role of ["user", "custom"] as const) {
-  nodeTest(`${role} input wakes waiting and charges the first resumed response once`, async () => {
-    mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 100_000 });
-    try {
-      const h = await createRuntimeHarness({ idle: false });
-      await h.runTool("create_goal", { objective: "Integrate reports" });
-      await h.runTool("update_goal", wait);
-      mock.timers.tick(60_000);
-      const message =
-        role === "user"
-          ? goalUserContextMessage("Here is the report")
-          : {
-              role: "custom",
-              customType: "explorer-result",
-              content: "Report A",
-              display: true,
-              timestamp: 1,
-            };
-      await h.emit("agent_start", { type: "agent_start" });
-      await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
-      await h.emit("message_start", { type: "message_start", message });
-      assert.equal(h.snapshot().goal?.status, "active");
-      assert.equal(h.snapshot().goal?.waitingReason, undefined);
-      assert.equal(h.sentMessages.length, 0);
-      const response = assistantMessage("stop", { input: 200, output: 30 });
-      mock.timers.tick(3_000);
-      await h.emit("turn_end", {
-        type: "turn_end",
-        turnIndex: 1,
-        message: response,
-        toolResults: [],
-      });
-      assert.equal(h.snapshot().goal?.usage.tokensUsed, 230);
-      assert.equal(h.snapshot().goal?.usage.activeSeconds, 3, "idle wait is excluded");
-      await h.emit("agent_end", { type: "agent_end", messages: [message, response] });
-      h.setIdle(true);
-      flushContinuationScheduler();
-      assert.equal(
-        h.sentMessages.length,
-        1,
-        "normal unfinished-work continuation resumes after wake",
-      );
-      assert.equal(h.snapshot().goal?.usage.tokensUsed, 230);
-    } finally {
-      mock.timers.reset();
-    }
+  nodeTest(`${role} input wakes waiting and charges the first resumed response once`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 100_000 });
+    const h = await createRuntimeHarness({ idle: false });
+    await h.runTool("create_goal", { objective: "Integrate reports" });
+    await h.runTool("update_goal", wait);
+    t.mock.timers.tick(60_000);
+    const message =
+      role === "user"
+        ? goalUserContextMessage("Here is the report")
+        : {
+            role: "custom",
+            customType: "explorer-result",
+            content: "Report A",
+            display: true,
+            timestamp: 1,
+          };
+    await h.emit("agent_start", { type: "agent_start" });
+    await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
+    await h.emit("message_start", { type: "message_start", message });
+    assert.equal(h.snapshot().goal?.status, "active");
+    assert.equal(h.snapshot().goal?.waitingReason, undefined);
+    assert.equal(h.sentMessages.length, 0);
+    const response = assistantMessage("stop", { input: 200, output: 30 });
+    t.mock.timers.tick(3_000);
+    await h.emit("turn_end", {
+      type: "turn_end",
+      turnIndex: 1,
+      message: response,
+      toolResults: [],
+    });
+    assert.equal(h.snapshot().goal?.usage.tokensUsed, 230);
+    assert.equal(h.snapshot().goal?.usage.activeSeconds, 3, "idle wait is excluded");
+    await h.emit("agent_end", { type: "agent_end", messages: [message, response] });
+    h.setIdle(true);
+    t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    assert.equal(
+      h.sentMessages.length,
+      1,
+      "normal unfinished-work continuation resumes after wake",
+    );
+    assert.equal(h.snapshot().goal?.usage.tokensUsed, 230);
   });
 }
 
 nodeTest(
   "goal bookkeeping and assistant/tool messages cannot wake waiting, but user text always can",
   async () => {
+    const h = await createRuntimeHarness();
+    await h.runTool("create_goal", { objective: "Integrate reports" });
+    const goal = h.snapshot().goal;
+    assert.ok(goal);
+    await h.runTool("update_goal", wait);
+    await h.emit("agent_start", { type: "agent_start" });
+    await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
     for (const kind of [
       "continuation",
       "command_start",
@@ -207,13 +202,6 @@ nodeTest(
       "budget_limit",
       "stale_continuation",
     ]) {
-      const h = await createRuntimeHarness();
-      await h.runTool("create_goal", { objective: "Integrate reports" });
-      const goal = h.snapshot().goal;
-      assert.ok(goal);
-      await h.runTool("update_goal", wait);
-      await h.emit("agent_start", { type: "agent_start" });
-      await h.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 1 });
       await h.emit("message_start", {
         type: "message_start",
         message: {
@@ -225,30 +213,32 @@ nodeTest(
           timestamp: 1,
         },
       });
-      await h.emit("message_start", {
-        type: "message_start",
-        message: assistantMessage("stop", { input: 1, output: 1 }),
-      });
-      await h.emit("message_start", {
-        type: "message_start",
-        message: { role: "toolResult", toolCallId: "wait", content: [], timestamp: 1 },
-      });
       assert.equal(h.snapshot().goal?.status, "waiting", kind);
-      const prompt = compactContinuationPrompt(goal);
-      const [result] = await h.emit("input", {
-        type: "input",
-        text: prompt,
-        images: [],
-        source: "extension",
-      });
-      assert.equal(result, undefined);
-      await h.emit("before_agent_start", userBeforeAgentStartEvent(prompt));
-      await h.emit("message_start", {
-        type: "message_start",
-        message: goalUserContextMessage(prompt),
-      });
-      assert.equal(h.snapshot().goal?.status, "active");
     }
+    await h.emit("message_start", {
+      type: "message_start",
+      message: assistantMessage("stop", { input: 1, output: 1 }),
+    });
+    await h.emit("message_start", {
+      type: "message_start",
+      message: { role: "toolResult", toolCallId: "wait", content: [], timestamp: 1 },
+    });
+    assert.equal(h.snapshot().goal?.status, "waiting");
+
+    const prompt = compactContinuationPrompt(goal);
+    const [result] = await h.emit("input", {
+      type: "input",
+      text: prompt,
+      images: [],
+      source: "extension",
+    });
+    assert.equal(result, undefined);
+    await h.emit("before_agent_start", userBeforeAgentStartEvent(prompt));
+    await h.emit("message_start", {
+      type: "message_start",
+      message: goalUserContextMessage(prompt),
+    });
+    assert.equal(h.snapshot().goal?.status, "active");
   },
 );
 
@@ -281,25 +271,21 @@ nodeTest(
 
 nodeTest(
   "waiting cancels provider retries and survives compact/reload/tree without a continuation",
-  async () => {
-    mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-    try {
-      const h = await createRuntimeHarness();
-      await h.runTool("create_goal", { objective: "Integrate reports" });
-      await emitPersistentAssistantError(h, 0, "usage limit has been reached");
-      assert.equal(h.snapshot().goal?.status, "paused");
-      await h.runTool("update_goal", wait);
-      const saved = h.snapshot().goal;
-      await h.emit("session_compact", sessionCompactEvent());
-      await h.reloadSession("reload");
-      await h.emit("session_tree", { type: "session_tree" });
-      fireProviderLimitAutoResume();
-      flushContinuationScheduler();
-      assert.deepEqual(h.snapshot().goal, saved);
-      assert.equal(h.sentMessages.length, 0);
-    } finally {
-      mock.timers.reset();
-    }
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const h = await createRuntimeHarness();
+    await h.runTool("create_goal", { objective: "Integrate reports" });
+    await emitPersistentAssistantError(h, 0, "usage limit has been reached");
+    assert.equal(h.snapshot().goal?.status, "paused");
+    await h.runTool("update_goal", wait);
+    const saved = h.snapshot().goal;
+    await h.emit("session_compact", sessionCompactEvent());
+    await h.reloadSession("reload");
+    await h.emit("session_tree", { type: "session_tree" });
+    t.mock.timers.tick(PROVIDER_LIMIT_AUTO_RESUME_MS);
+    t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    assert.deepEqual(h.snapshot().goal, saved);
+    assert.equal(h.sentMessages.length, 0);
   },
 );
 

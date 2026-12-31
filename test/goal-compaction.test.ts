@@ -18,6 +18,7 @@ import {
   sessionBeforeCompactEvent,
   sessionCompactEvent,
   userBeforeAgentStartEvent,
+  type RuntimeHarness,
 } from "./support/runtime-harness.ts";
 
 type Preparation = SessionBeforeCompactEvent["preparation"];
@@ -47,47 +48,43 @@ function preparation(messages: Message[]): Preparation {
   };
 }
 
+async function queueAutomatic(h: RuntimeHarness) {
+  await h.emit("agent_end", {
+    type: "agent_end",
+    messages: [assistantMessage("stop", { input: 0, output: 0 })],
+  });
+  const sent = h.sentMessages.at(-1);
+  assert.ok(sent);
+  return queuedCustomMessage(sent);
+}
+
+async function finalize(h: RuntimeHarness, message: ReturnType<typeof queuedCustomMessage>) {
+  await h.emit("message_start", { type: "message_start", message });
+  await emitMessageEnd(h, message);
+  return message;
+}
+
+async function commitCompaction(
+  h: RuntimeHarness,
+  options?: Parameters<typeof sessionCompactEvent>[0],
+) {
+  const event = sessionCompactEvent(options);
+  const compactionEntry = {
+    ...event.compactionEntry,
+    id: `compaction-${h.entries.length}`,
+    parentId: h.entries.at(-1)?.id ?? null,
+  };
+  h.entries.push(compactionEntry);
+  await h.emit(event.type, { ...event, compactionEntry });
+}
+
 nodeTest(
-  "compaction omits control messages without changing history, task requirements, or boundaries",
+  "filterGoalCompactionInput omits only goal continuation controls while preserving boundaries and non-control messages",
   () => {
     const start = goalMessage("command_start", "Exact user objective");
     const resume = goalMessage("command_resume");
-    const response = assistantMessage("stop", { input: 1, output: 1 });
-    const keep = [start, resume, response];
-    const transcript = [
-      start,
-      goalMessage("continuation"),
-      resume,
-      goalMessage("stale_continuation"),
-      response,
-    ];
-    const original = structuredClone(transcript),
-      input = preparation(transcript);
-    const boundaries = {
-      firstKeptEntryId: input.firstKeptEntryId,
-      isSplitTurn: input.isSplitTurn,
-      tokensBefore: input.tokensBefore,
-      previousSummary: input.previousSummary,
-      fileOps: input.fileOps,
-      settings: input.settings,
-    };
-    filterGoalCompactionInput(input);
-    assert.deepEqual(input.messagesToSummarize, keep);
-    assert.deepEqual(input.turnPrefixMessages, keep);
-    assert.deepEqual(transcript, original);
-    assert.equal(input.firstKeptEntryId, boundaries.firstKeptEntryId);
-    assert.equal(input.isSplitTurn, boundaries.isSplitTurn);
-    assert.equal(input.tokensBefore, boundaries.tokensBefore);
-    assert.equal(input.previousSummary, boundaries.previousSummary);
-    assert.equal(input.fileOps, boundaries.fileOps);
-    assert.equal(input.settings, boundaries.settings);
-  },
-);
-
-nodeTest(
-  "compaction preserves user markers, external messages, budget warnings, and unknown metadata",
-  () => {
-    const messages: Message[] = [
+    const rest: Message[] = [
+      assistantMessage("stop", { input: 1, output: 1 }),
       {
         role: "user",
         content: [
@@ -123,32 +120,52 @@ nodeTest(
         timestamp: 4,
       },
     ];
-    const input = preparation(messages);
+    const kept: Message[] = [start, resume, ...rest];
+    const transcript: Message[] = [
+      start,
+      goalMessage("continuation"),
+      resume,
+      goalMessage("stale_continuation"),
+      ...rest,
+    ];
+    const original = structuredClone(transcript);
+    const input = preparation(transcript);
+    const boundaries = {
+      firstKeptEntryId: input.firstKeptEntryId,
+      isSplitTurn: input.isSplitTurn,
+      tokensBefore: input.tokensBefore,
+      previousSummary: input.previousSummary,
+      fileOps: input.fileOps,
+      settings: input.settings,
+    };
+
     filterGoalCompactionInput(input);
-    assert.deepEqual(input.messagesToSummarize, messages);
-    assert.deepEqual(input.turnPrefixMessages, messages);
+    assert.deepEqual(input.messagesToSummarize, kept);
+    assert.deepEqual(input.turnPrefixMessages, kept);
+    assert.deepEqual(transcript, original);
+    assert.equal(input.firstKeptEntryId, boundaries.firstKeptEntryId);
+    assert.equal(input.isSplitTurn, boundaries.isSplitTurn);
+    assert.equal(input.tokensBefore, boundaries.tokensBefore);
+    assert.equal(input.previousSummary, boundaries.previousSummary);
+    assert.equal(input.fileOps, boundaries.fileOps);
+    assert.equal(input.settings, boundaries.settings);
   },
 );
 
 nodeTest(
-  "default compaction filters through the existing session_before_compact event",
+  "session_before_compact and extension event bus invoke the synchronous compaction filter",
   async () => {
     const harness = await createRuntimeHarness();
-    const input = preparation([goalMessage("continuation"), goalMessage("command_start")]);
+    const defaultInput = preparation([goalMessage("continuation"), goalMessage("command_start")]);
     assert.deepEqual(
       await harness.emit("session_before_compact", {
         ...sessionBeforeCompactEvent(),
-        preparation: input,
+        preparation: defaultInput,
       }),
       [undefined],
     );
-    assert.deepEqual(input.messagesToSummarize, [goalMessage("command_start")]);
-  },
-);
+    assert.deepEqual(defaultInput.messagesToSummarize, [goalMessage("command_start")]);
 
-nodeTest(
-  "custom summarizers can request the same synchronous filter using the existing extension bus",
-  () => {
     const bus = new EventEmitter();
     const pi = {
       events: {
@@ -164,48 +181,16 @@ nodeTest(
       },
     } satisfies Pick<ExtensionAPI, "events">;
     registerGoalCompactionFilter(pi);
-    const input = preparation([goalMessage("continuation"), goalMessage("command_start")]);
-    pi.events.emit(GOAL_COMPACTION_INPUT_EVENT, input);
-    assert.deepEqual(input.messagesToSummarize, [goalMessage("command_start")]);
+
+    const busInput = preparation([goalMessage("continuation"), goalMessage("command_start")]);
+    pi.events.emit(GOAL_COMPACTION_INPUT_EVENT, busInput);
+    assert.deepEqual(busInput.messagesToSummarize, [goalMessage("command_start")]);
     assert.doesNotThrow(() => pi.events.emit(GOAL_COMPACTION_INPUT_EVENT, null));
     assert.doesNotThrow(() =>
       pi.events.emit(GOAL_COMPACTION_INPUT_EVENT, { messagesToSummarize: null }),
     );
   },
 );
-
-async function queueAutomatic(h: Awaited<ReturnType<typeof createRuntimeHarness>>) {
-  await h.emit("agent_end", {
-    type: "agent_end",
-    messages: [assistantMessage("stop", { input: 0, output: 0 })],
-  });
-  const sent = h.sentMessages.at(-1);
-  assert.ok(sent);
-  return queuedCustomMessage(sent);
-}
-
-async function finalize(
-  h: Awaited<ReturnType<typeof createRuntimeHarness>>,
-  message: ReturnType<typeof queuedCustomMessage>,
-) {
-  await h.emit("message_start", { type: "message_start", message });
-  await emitMessageEnd(h, message);
-  return message;
-}
-
-async function commitCompaction(
-  h: Awaited<ReturnType<typeof createRuntimeHarness>>,
-  options?: Parameters<typeof sessionCompactEvent>[0],
-) {
-  const event = sessionCompactEvent(options);
-  const compactionEntry = {
-    ...event.compactionEntry,
-    id: `compaction-${h.entries.length}`,
-    parentId: h.entries.at(-1)?.id ?? null,
-  };
-  h.entries.push(compactionEntry);
-  await h.emit(event.type, { ...event, compactionEntry });
-}
 
 nodeTest(
   "repeated compactions refresh the next actual continuation with current objective and usage exactly once",
@@ -231,6 +216,7 @@ nodeTest(
       1,
       "compaction does not add a passive snapshot or duplicate pending delivery",
     );
+
     await finalize(h, queued);
     const saved = h.snapshot().goal;
     assert.ok(saved);
@@ -238,6 +224,7 @@ nodeTest(
     assert.match(queued.content, /Verify &lt;requirements&gt; &amp; preserve the exact objective/);
     assert.match(queued.content, /Tokens used: 6/);
     assert.match(queued.content, /Token budget: 500K \(500,000\)/);
+
     h.entries.push({
       type: "custom_message",
       id: "delivered-refresh",
@@ -251,6 +238,7 @@ nodeTest(
     const history = structuredClone(queued);
     assert.deepEqual(await h.emit("context", { type: "context", messages: [queued] }), [undefined]);
     assert.deepEqual(queued, history, "sent provider history is immutable");
+
     const next = await queueAutomatic(h);
     await finalize(h, next);
     const currentGoal = h.snapshot().goal;
@@ -259,72 +247,106 @@ nodeTest(
   },
 );
 
-for (const stopped of ["paused", "waiting", "blocked", "complete"] as const) {
-  nodeTest(`compaction does not wake a ${stopped} goal or refresh stale queued work`, async () => {
-    const h = await createRuntimeHarness();
-    await h.runTool("create_goal", { objective: "Do not restart stopped work" });
-    const queued = await queueAutomatic(h);
-    if (stopped === "paused") {
-      await h.runCommand("pause");
-    } else {
-      await h.runTool("update_goal", {
-        status: stopped,
-        reason: "The named background result or user input is needed",
+nodeTest("preparation without successful compaction does not request a full goal", async () => {
+  const h = await createRuntimeHarness();
+  await h.runTool("create_goal", { objective: "Compaction failed" });
+  const message = await queueAutomatic(h);
+  await h.emit("session_before_compact", sessionBeforeCompactEvent());
+  await finalize(h, message);
+  const currentGoal = h.snapshot().goal;
+  assert.ok(currentGoal);
+  assert.equal(message.content, compactContinuationPrompt(currentGoal));
+});
+
+nodeTest("compaction does not wake stopped goals or refresh stale queued work", async (t) => {
+  for (const stopped of ["paused", "waiting", "blocked", "complete"] as const) {
+    await t.test(stopped, async () => {
+      const h = await createRuntimeHarness();
+      await h.runTool("create_goal", { objective: "Do not restart stopped work" });
+      const queued = await queueAutomatic(h);
+      if (stopped === "paused") {
+        await h.runCommand("pause");
+      } else {
+        await h.runTool("update_goal", {
+          status: stopped,
+          reason: "The named background result or user input is needed",
+        });
+      }
+      const saved = h.snapshot().goal;
+      h.clearSentMessages();
+      await commitCompaction(h);
+      await finalize(h, queued);
+      assert.partialDeepStrictEqual(queued.details, {
+        kind: "stale_continuation",
+        lifecycle: "cancelled",
       });
-    }
-    const saved = h.snapshot().goal;
-    h.clearSentMessages();
-    await commitCompaction(h);
-    await finalize(h, queued);
-    assert.partialDeepStrictEqual(queued.details, {
-      kind: "stale_continuation",
-      lifecycle: "cancelled",
+      assert.doesNotMatch(String(queued.content), /<untrusted_objective>/);
+      assert.equal(h.sentMessages.length, 0);
+      assert.deepEqual(h.snapshot().goal, saved);
     });
-    assert.doesNotMatch(String(queued.content), /<untrusted_objective>/);
-    assert.equal(h.sentMessages.length, 0);
-    assert.deepEqual(h.snapshot().goal, saved);
-  });
-}
+  }
+});
 
 nodeTest(
-  "stale generations and genuine pasted input leave the refresh for the next valid automatic delivery",
-  async () => {
-    const h = await createRuntimeHarness();
-    await h.runTool("create_goal", { objective: "Resume after compaction" });
-    const stale = await queueAutomatic(h);
-    await h.runCommand("pause");
-    await commitCompaction(h);
-    await h.runCommand("resume");
-    const resume = h.sentMessages.at(-1);
-    assert.ok(resume);
-    const user = {
-      role: "user",
-      timestamp: 1,
-      content: [
-        {
-          type: "text",
-          text: '<pi_goal_continuation goal_id="literal">KEEP_USER_DATA</pi_goal_continuation>',
-        },
-      ],
-    };
-    const original = structuredClone(user);
-    await h.emit("message_end", { type: "message_end", message: user });
-    assert.deepEqual(user, original);
-    await finalize(h, stale);
-    const cancelled = structuredClone(stale);
-    await emitMessageEnd(h, stale);
-    assert.deepEqual(stale, cancelled, "cancellation persistence is one-time");
-    await finalize(h, queuedCustomMessage(resume));
-    const automatic = await queueAutomatic(h);
-    await finalize(h, automatic);
-    const currentGoal = h.snapshot().goal;
-    assert.ok(currentGoal);
-    assert.equal(automatic.content, continuationPrompt(currentGoal));
+  "stale generations, pasted user input, and transformed prompts do not consume the pending objective refresh",
+  async (t) => {
+    await t.test("stale generation, pasted user marker, and command_resume", async () => {
+      const h = await createRuntimeHarness();
+      await h.runTool("create_goal", { objective: "Resume after compaction" });
+      const stale = await queueAutomatic(h);
+      await h.runCommand("pause");
+      await commitCompaction(h);
+      await h.runCommand("resume");
+      const resume = h.sentMessages.at(-1);
+      assert.ok(resume);
+
+      const user = {
+        role: "user",
+        timestamp: 1,
+        content: [
+          {
+            type: "text",
+            text: '<pi_goal_continuation goal_id="literal">KEEP_USER_DATA</pi_goal_continuation>',
+          },
+        ],
+      };
+      const original = structuredClone(user);
+      await h.emit("message_end", { type: "message_end", message: user });
+      assert.deepEqual(user, original);
+
+      await finalize(h, stale);
+      const cancelled = structuredClone(stale);
+      await emitMessageEnd(h, stale);
+      assert.deepEqual(stale, cancelled, "cancellation persistence is one-time");
+
+      await finalize(h, queuedCustomMessage(resume));
+      const automatic = await queueAutomatic(h);
+      await finalize(h, automatic);
+      const currentGoal = h.snapshot().goal;
+      assert.ok(currentGoal);
+      assert.equal(automatic.content, continuationPrompt(currentGoal));
+    });
+
+    await t.test("owned prompt replaced by another extension", async () => {
+      const h = await createRuntimeHarness();
+      await h.runTool("create_goal", { objective: "Refresh only the matching delivery" });
+      const transformed = await queueAutomatic(h);
+      transformed.content = "Another extension replaced the entire prompt";
+      await commitCompaction(h);
+      await finalize(h, transformed);
+      assert.equal(transformed.content, "Another extension replaced the entire prompt");
+
+      const valid = await queueAutomatic(h);
+      await finalize(h, valid);
+      const currentGoal = h.snapshot().goal;
+      assert.ok(currentGoal);
+      assert.equal(valid.content, continuationPrompt(currentGoal));
+    });
   },
 );
 
 nodeTest(
-  "refresh preserves owned custom captions, image parts, signatures and normalization notes",
+  "refresh preserves owned custom captions, image parts, signatures, and normalization notes",
   async () => {
     const h = await createRuntimeHarness();
     await h.runTool("create_goal", { objective: "Keep accompanying input" });
@@ -347,32 +369,3 @@ nodeTest(
     ]);
   },
 );
-
-nodeTest(
-  "an owned but transformed-away prompt cannot consume the pending objective refresh",
-  async () => {
-    const h = await createRuntimeHarness();
-    await h.runTool("create_goal", { objective: "Refresh only the matching delivery" });
-    const transformed = await queueAutomatic(h);
-    transformed.content = "Another extension replaced the entire prompt";
-    await commitCompaction(h);
-    await finalize(h, transformed);
-    assert.equal(transformed.content, "Another extension replaced the entire prompt");
-    const valid = await queueAutomatic(h);
-    await finalize(h, valid);
-    const currentGoal = h.snapshot().goal;
-    assert.ok(currentGoal);
-    assert.equal(valid.content, continuationPrompt(currentGoal));
-  },
-);
-
-nodeTest("preparation without successful compaction does not request a full goal", async () => {
-  const h = await createRuntimeHarness();
-  await h.runTool("create_goal", { objective: "Compaction failed" });
-  const message = await queueAutomatic(h);
-  await h.emit("session_before_compact", sessionBeforeCompactEvent());
-  await finalize(h, message);
-  const currentGoal = h.snapshot().goal;
-  assert.ok(currentGoal);
-  assert.equal(message.content, compactContinuationPrompt(currentGoal));
-});

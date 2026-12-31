@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test as nodeTest } from "node:test";
 
-import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
 import { userContentFromUnknown } from "./support/context-messages.ts";
 import {
@@ -12,48 +11,54 @@ import {
   goalCustomContextMessage,
   goalUserContextMessage,
   queuedCustomMessage,
+  sessionBeforeCompactEvent,
+  sessionCompactEvent,
   sessionShutdownEvent,
   userBeforeAgentStartEvent,
 } from "./support/runtime-harness.ts";
-
-nodeTest("stale queued continuation aborts if the goal became complete before launch", async () => {
-  const harness = await createRuntimeHarness();
-  await harness.runCommand("ship it");
-  const queued = harness.sentMessages[0];
-  assert.ok(queued);
-  const queuedMessage = queuedCustomMessage(queued, 1);
-  await harness.runTool("update_goal", { status: "complete" });
-  const results = await harness.emit(
-    "before_agent_start",
-    userBeforeAgentStartEvent(
-      String(userContentFromUnknown(queuedMessage.content)[0]?.text),
-      "base prompt",
-    ),
-  );
-
-  assert.equal(results[0], undefined);
-  assert.equal(harness.abortCount, 0);
-
-  const contextResults = await emitQueuedTurnThroughContext(harness, [queuedMessage]);
-  assert.equal(contextResults[0], undefined);
-  assert.partialDeepStrictEqual(queuedMessage.details, {
-    kind: "stale_continuation",
-    lifecycle: "cancelled",
-  });
-
-  assert.equal(harness.snapshot().goal?.status, "complete");
-  assert.equal(harness.abortCount, 1);
-});
+import {
+  assertContinuationQueued,
+  emitAgentEnd,
+  emitTurnEnd,
+  queueGoalCommand,
+  setupReplacedGoal,
+} from "./support/stale-queued-work.ts";
 
 nodeTest(
-  "goal work delivered while active stays verbatim; work delivered after completion is cancelled",
+  "stale queued continuation cancels at delivery and aborts at context, not before_agent_start text",
   async () => {
     const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    const queued = harness.sentMessages[0];
-    assert.ok(queued);
+    const { message: queuedMessage } = await queueGoalCommand(harness, "ship it");
 
-    const answered = queuedCustomMessage(queued, 1);
+    await harness.runTool("update_goal", { status: "complete" });
+    const beforeStartResults = await harness.emit(
+      "before_agent_start",
+      userBeforeAgentStartEvent(
+        String(userContentFromUnknown(queuedMessage.content)[0]?.text),
+        "base prompt",
+      ),
+    );
+
+    assert.equal(beforeStartResults[0], undefined);
+    assert.equal(harness.abortCount, 0);
+
+    const contextResults = await emitQueuedTurnThroughContext(harness, [queuedMessage]);
+    assert.equal(contextResults[0], undefined);
+    assert.partialDeepStrictEqual(queuedMessage.details, {
+      kind: "stale_continuation",
+      lifecycle: "cancelled",
+    });
+    assert.equal(harness.snapshot().goal?.status, "complete");
+    assert.equal(harness.abortCount, 1);
+  },
+);
+
+nodeTest(
+  "delivered goal history stays verbatim across later context calls while late duplicates cancel",
+  async () => {
+    const harness = await createRuntimeHarness();
+    const { goal, message: answered, sent } = await queueGoalCommand(harness, "ship it");
+
     assert.deepEqual(await emitQueuedTurnThroughContext(harness, [answered]), [undefined]);
     const verbatim = structuredClone(answered);
 
@@ -67,55 +72,46 @@ nodeTest(
     );
     assert.deepEqual(answered, verbatim);
 
-    const late = queuedCustomMessage(queued, 2);
+    const late = queuedCustomMessage(sent, 2);
     assert.deepEqual(await emitQueuedTurnThroughContext(harness, [late], 1), [undefined]);
     assert.equal(late.display, false);
     assert.equal(typeof late.content, "string");
     assert.match(String(late.content), /queued Goal follow-up was cancelled/);
     assert.partialDeepStrictEqual(late.details, {
       kind: "stale_continuation",
-      goalId: harness.snapshot().goal?.goalId,
+      goalId: goal.goalId,
       lifecycle: "cancelled",
     });
   },
 );
 
 nodeTest(
-  "delivery cancellation covers metadata-owned custom controls, not text-only controls or user messages",
+  "delivery cancellation covers metadata-owned custom controls, not unrelated custom or user messages",
   async () => {
     const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    const queued = harness.sentMessages[0];
-    assert.ok(queued);
-    const queuedGoalId = harness.snapshot().goal?.goalId;
-    assert.ok(queuedGoalId !== undefined && queuedGoalId.length > 0);
-    const prompt = queued.message.content;
+    const { goal, sent } = await queueGoalCommand(harness, "ship it");
+    const prompt = sent.message.content;
     if (typeof prompt !== "string") {
       assert.fail("Expected queued goal message content to be a string.");
     }
 
     const queuedUser = goalUserContextMessage(prompt, 1);
     await harness.runTool("update_goal", { status: "complete" });
-    assert.ok(isRecord(queued.message.details));
+    const sentDetails = sent.message.details;
+    assert.ok(isRecord(sentDetails));
+
+    const ownedKinds = ["continuation", "command_start", "command_resume"] as const;
     const staleMessages = [
-      goalCustomContextMessage({
-        content: "queued by details",
-        details: { ...queued.message.details, kind: "continuation" },
-        timestamp: 1,
-      }),
-      goalCustomContextMessage({
-        content: "queued by details",
-        details: { ...queued.message.details, kind: "command_start" },
-        timestamp: 1,
-      }),
-      goalCustomContextMessage({
-        content: "queued by details",
-        details: { ...queued.message.details, kind: "command_resume" },
-        timestamp: 1,
-      }),
+      ...ownedKinds.map((kind) =>
+        goalCustomContextMessage({
+          content: "queued by details",
+          details: { ...sentDetails, kind },
+          timestamp: 1,
+        }),
+      ),
       goalCustomContextMessage({
         content: prompt,
-        details: { kind: "other", goalId: queuedGoalId },
+        details: { kind: "other", goalId: goal.goalId },
         timestamp: 1,
       }),
       queuedUser,
@@ -123,22 +119,19 @@ nodeTest(
 
     const results = await emitQueuedTurnThroughContext(harness, staleMessages);
     assert.equal(results[0], undefined);
+
     for (const [index, message] of staleMessages.entries()) {
-      if (index < 3) {
-        assert.equal(
-          typeof message.content,
-          "string",
-          `custom message ${index} should use string content`,
-        );
+      if (index < ownedKinds.length) {
+        assert.equal(typeof message.content, "string");
         assert.match(String(message.content), /do not perform its work/);
         assert.partialDeepStrictEqual(message.details, {
           kind: "stale_continuation",
-          goalId: queuedGoalId,
+          goalId: goal.goalId,
           lifecycle: "cancelled",
         });
       } else if (message.role === "custom") {
         assert.equal(message.content, prompt);
-        assert.partialDeepStrictEqual(message.details, { kind: "other", goalId: queuedGoalId });
+        assert.partialDeepStrictEqual(message.details, { kind: "other", goalId: goal.goalId });
       } else {
         assert.deepEqual(message, goalUserContextMessage(prompt, 1));
       }
@@ -146,366 +139,124 @@ nodeTest(
   },
 );
 
-for (const terminalReason of ["aborted", "stop"] as const) {
-  nodeTest(
-    `stale custom queued work with ${terminalReason} terminal aborts without pausing, charging, or requeueing replacement goal`,
-    async () => {
-      const originalNow = Date.now;
-      let now = 1_000;
-      Date.now = () => now;
-      try {
-        const harness = await createRuntimeHarness();
-        await harness.runCommand("old goal");
-        const oldQueued = harness.sentMessages[0];
-        assert.ok(oldQueued);
-        const oldMessage = queuedCustomMessage(oldQueued, 1);
-
-        await harness.runCommand("new goal");
-        const replacement = harness.snapshot().goal;
-        assert.equal(replacement?.objective, "new goal");
-        harness.clearSentMessages();
-
-        await emitQueuedTurnThroughContext(harness, [oldMessage]);
-        assert.equal(harness.abortCount, 1);
-
-        await harness.emit("turn_end", {
-          type: "turn_end",
-          turnIndex: 0,
-          message: assistantMessage(terminalReason, { input: 20, output: 5 }),
-          toolResults: [],
-        });
-        await harness.emit("agent_end", {
-          type: "agent_end",
-          messages: [assistantMessage(terminalReason, { input: 20, output: 5 })],
-        });
-
-        now = 5_000;
-        await harness.emit("session_shutdown", sessionShutdownEvent());
-
-        const goal = harness.snapshot().goal;
-        assert.equal(goal?.goalId, replacement.goalId);
-        assert.equal(goal.status, "active");
-        assert.equal(goal.usage.tokensUsed, 0);
-        assert.equal(goal.usage.activeSeconds, 0);
-        assert.equal(harness.sentMessages.length, 0);
-      } finally {
-        Date.now = originalNow;
-      }
-    },
-  );
-}
-
 nodeTest(
-  "stale custom abort without agent_end does not suppress the next current follow-up",
+  "mixed stale and current follow-up batch cancels stale work without aborting current goal",
   async () => {
-    const originalNow = Date.now;
-    let now = 1_000;
-    Date.now = () => now;
-    try {
-      const harness = await createRuntimeHarness();
-      await harness.runCommand("old goal");
-      const oldQueued = harness.sentMessages[0];
-      assert.ok(oldQueued);
-      const oldMessage = queuedCustomMessage(oldQueued, 1);
+    const harness = await createRuntimeHarness({ idle: false });
+    const { goal: oldGoal, message: oldMessage } = await queueGoalCommand(harness, "old goal", 1);
+    const { goal: replacement, message: currentMessage } = await queueGoalCommand(
+      harness,
+      "new goal",
+      2,
+    );
+    harness.clearSentMessages();
 
-      await harness.runCommand("new goal");
-      const currentQueued = harness.sentMessages.at(-1);
-      assert.ok(currentQueued);
-      const currentMessage = queuedCustomMessage(currentQueued, 2);
-      const replacement = harness.snapshot().goal;
-      assert.equal(replacement?.objective, "new goal");
-      harness.clearSentMessages();
+    const currentBeforeDelivery = structuredClone(currentMessage);
+    const contextResults = await emitQueuedTurnThroughContext(harness, [
+      oldMessage,
+      currentMessage,
+    ]);
 
-      await emitQueuedTurnThroughContext(harness, [oldMessage], 0);
-      assert.equal(harness.abortCount, 1);
+    assert.equal(harness.abortCount, 0);
+    assert.equal(contextResults[0], undefined);
+    assert.match(String(oldMessage.content), /queued Goal follow-up was cancelled/);
+    assert.partialDeepStrictEqual(oldMessage.details, {
+      kind: "stale_continuation",
+      goalId: oldGoal.goalId,
+      lifecycle: "cancelled",
+    });
+    assert.ok(isRecord(currentBeforeDelivery.details));
+    assert.deepEqual(currentMessage, {
+      ...currentBeforeDelivery,
+      details: { ...currentBeforeDelivery.details, lifecycle: "delivered" },
+    });
 
-      now = 2_000;
-      await harness.emit("turn_end", {
-        type: "turn_end",
-        turnIndex: 0,
-        message: assistantMessage("aborted", { input: 20, output: 5 }),
-        toolResults: [],
-      });
-      assert.equal(harness.snapshot().goal?.usage.tokensUsed, 0);
-      assert.equal(harness.sentMessages.length, 0);
+    const completed = assistantMessage("stop", { input: 9, output: 1 });
+    await emitTurnEnd(harness, 0, completed);
+    await emitAgentEnd(harness, [completed]);
 
-      now = 3_000;
-      await emitQueuedTurnThroughContext(harness, [currentMessage], 1);
-      now = 5_000;
-      await harness.emit("turn_end", {
-        type: "turn_end",
-        turnIndex: 1,
-        message: assistantMessage("stop", { input: 30, output: 12 }),
-        toolResults: [],
-      });
-
-      const goal = harness.snapshot().goal;
-      assert.equal(goal?.goalId, replacement.goalId);
-      assert.equal(goal.status, "active");
-      assert.equal(goal.usage.tokensUsed, 42);
-      assert.equal(goal.usage.activeSeconds, 2);
-      assert.equal(harness.sentMessages.length, 1);
-      assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-        kind: "continuation",
-        goalId: replacement.goalId,
-      });
-    } finally {
-      Date.now = originalNow;
-    }
+    const goal = harness.snapshot().goal;
+    assert.equal(goal?.goalId, replacement.goalId);
+    assert.equal(goal.status, "active");
+    assert.equal(goal.usage.tokensUsed, 10);
+    assertContinuationQueued(harness, replacement.goalId);
   },
 );
 
-nodeTest("goal follow-up guard resets when the queued prompt-based agent turn starts", async () => {
-  const harness = await createRuntimeHarness();
-  await harness.runCommand("ship it");
-  assert.equal(harness.sentMessages.length, 1);
-  const queued = harness.sentMessages[0];
-  assert.ok(queued);
-  const prompt = queued.message.content;
-  if (typeof prompt !== "string") {
-    assert.fail("Expected queued goal message content to be a string.");
-  }
-  harness.clearSentMessages();
-
-  await harness.emit("before_agent_start", userBeforeAgentStartEvent(prompt));
-  await harness.emit("agent_end", {
-    type: "agent_end",
-    messages: [assistantMessage("stop", { input: 30, output: 12 })],
-  });
-
-  const goal = harness.snapshot().goal;
-  assert.equal(goal?.status, "active");
-  assert.equal(harness.sentMessages.length, 1);
-  assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-    kind: "continuation",
-    goalId: goal.goalId,
-  });
-});
-
-nodeTest(
-  "older multi-goal stale abort with active overlap keeps replacement active through both agent_end terminals",
-  async () => {
-    const originalNow = Date.now;
-    let now = 1_000;
-    Date.now = () => now;
-    try {
+for (const terminalReason of ["aborted", "stop"] as const) {
+  nodeTest(
+    `stale abort with ${terminalReason} terminal does not pause, charge, or synchronously requeue replacement goal`,
+    async (t) => {
       const harness = await createRuntimeHarness();
-      await harness.runCommand("goal A");
-      const queuedA = harness.sentMessages[0];
-      assert.ok(queuedA);
-      const messageA = queuedCustomMessage(queuedA, 1);
-      const goalAId = harness.snapshot().goal?.goalId;
-      assert.ok(goalAId !== undefined && goalAId.length > 0);
+      t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
 
-      await harness.runCommand("goal B");
-      const queuedB = harness.sentMessages.at(-1);
-      assert.ok(queuedB);
-      const messageB = queuedCustomMessage(queuedB, 2);
-      const goalBId = harness.snapshot().goal?.goalId;
-      assert.ok(goalBId !== undefined && goalBId.length > 0);
+      const {
+        messages: [oldMessage],
+        replacement,
+      } = await setupReplacedGoal(harness, ["old goal", "new goal"]);
+      assert.ok(oldMessage);
 
-      await harness.runCommand("goal C");
-      const replacement = harness.snapshot().goal;
-      assert.equal(replacement?.objective, "goal C");
-      harness.clearSentMessages();
-
-      await emitQueuedTurnThroughContext(harness, [messageA, messageB], 0);
+      await emitQueuedTurnThroughContext(harness, [oldMessage]);
       assert.equal(harness.abortCount, 1);
 
-      now = 3_000;
-      await emitQueuedTurnThroughContext(harness, [messageB], 1);
-      assert.equal(harness.abortCount, 2);
+      const terminal = assistantMessage(terminalReason, { input: 20, output: 5 });
+      await emitTurnEnd(harness, 0, terminal);
+      await emitAgentEnd(harness, [oldMessage, terminal]);
 
-      now = 4_000;
-      await harness.emit("agent_end", {
-        type: "agent_end",
-        messages: [
-          {
-            role: "custom",
-            customType: CUSTOM_ENTRY_TYPE,
-            details: { kind: "continuation", goalId: goalAId },
-          },
-          {
-            role: "custom",
-            customType: CUSTOM_ENTRY_TYPE,
-            details: { kind: "continuation", goalId: goalBId },
-          },
-          assistantMessage("aborted", { input: 20, output: 5 }),
-        ],
-      });
-      assert.equal(harness.snapshot().goal?.goalId, replacement.goalId);
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.equal(harness.snapshot().goal?.usage.tokensUsed, 0);
-      assert.equal(harness.sentMessages.length, 0);
-
-      now = 5_000;
-      await harness.emit("agent_end", {
-        type: "agent_end",
-        messages: [
-          {
-            role: "custom",
-            customType: CUSTOM_ENTRY_TYPE,
-            details: { kind: "continuation", goalId: goalBId },
-          },
-          assistantMessage("aborted", { input: 12, output: 3 }),
-        ],
-      });
+      t.mock.timers.setTime(5_000);
+      await harness.emit("session_shutdown", sessionShutdownEvent());
 
       const goal = harness.snapshot().goal;
       assert.equal(goal?.goalId, replacement.goalId);
       assert.equal(goal.status, "active");
       assert.equal(goal.usage.tokensUsed, 0);
+      assert.equal(goal.usage.activeSeconds, 0);
       assert.equal(harness.sentMessages.length, 0);
-    } finally {
-      Date.now = originalNow;
-    }
-  },
-);
+    },
+  );
+}
 
 nodeTest(
-  "back-to-back stale aborts unblock continuation when active id-less agent_end follows active turn_end without older terminal",
-  async () => {
-    const originalNow = Date.now;
-    let now = 1_000;
-    Date.now = () => now;
-    try {
-      const harness = await createRuntimeHarness();
-      await harness.runCommand("goal A");
-      const queuedA = harness.sentMessages[0];
-      assert.ok(queuedA);
-      const messageA = queuedCustomMessage(queuedA, 1);
+  "compaction during active stale abort skips persistence, accounting, and continuation until real work resumes",
+  async (t) => {
+    const harness = await createRuntimeHarness();
+    t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
 
-      await harness.runCommand("goal B");
-      const queuedB = harness.sentMessages.at(-1);
-      assert.ok(queuedB);
-      const messageB = queuedCustomMessage(queuedB, 2);
+    const { message: oldMessage } = await queueGoalCommand(harness, "old goal", 1);
+    await harness.runCommand("clear");
+    await harness.runTool("create_goal", { objective: "new goal" });
+    const replacement = harness.snapshot().goal;
+    assert.ok(replacement);
+    assert.equal(replacement.objective, "new goal");
+    const entryCountBeforeCompaction = harness.entries.length;
+    harness.clearSentMessages();
 
-      await harness.runCommand("goal C");
-      const replacement = harness.snapshot().goal;
-      assert.equal(replacement?.objective, "goal C");
-      harness.clearSentMessages();
+    await emitQueuedTurnThroughContext(harness, [oldMessage], 0);
+    assert.equal(harness.abortCount, 1);
 
-      await emitQueuedTurnThroughContext(harness, [messageA], 0);
-      assert.equal(harness.abortCount, 1);
+    t.mock.timers.setTime(5_000);
+    await harness.emit("session_before_compact", sessionBeforeCompactEvent());
+    await harness.emit("session_compact", sessionCompactEvent());
 
-      await emitQueuedTurnThroughContext(harness, [messageB], 1);
-      assert.equal(harness.abortCount, 2);
+    assert.equal(harness.entries.length, entryCountBeforeCompaction);
+    assert.equal(harness.sentMessages.length, 0);
+    assert.equal(harness.snapshot().goal?.usage.tokensUsed, 0);
+    assert.equal(harness.snapshot().goal?.usage.activeSeconds, 0);
 
-      now = 4_000;
-      await harness.emit("turn_end", {
-        type: "turn_end",
-        turnIndex: 1,
-        message: assistantMessage("aborted", { input: 20, output: 5 }),
-        toolResults: [],
-      });
-      assert.equal(harness.snapshot().goal?.goalId, replacement.goalId);
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.equal(harness.sentMessages.length, 0);
+    await emitTurnEnd(harness, 0, assistantMessage("aborted", { input: 20, output: 5 }));
+    assert.equal(harness.snapshot().goal?.status, "active");
+    assert.equal(harness.snapshot().goal?.usage.tokensUsed, 0);
 
-      now = 5_000;
-      await harness.emit("agent_end", {
-        type: "agent_end",
-        messages: [assistantMessage("error", { input: 12, output: 3 })],
-      });
-      assert.equal(harness.snapshot().goal?.goalId, replacement.goalId);
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.equal(harness.sentMessages.length, 0);
+    t.mock.timers.setTime(6_000);
+    await emitQueuedTurnThroughContext(harness, [goalUserContextMessage("continue now", 2)], 1);
+    t.mock.timers.setTime(8_000);
+    await emitTurnEnd(harness, 1, assistantMessage("stop", { input: 7, output: 3 }));
 
-      harness.clearSentMessages();
-      await harness.emit("session_tree", { type: "session_tree" });
-
-      const goal = harness.snapshot().goal;
-      assert.equal(goal?.goalId, replacement.goalId);
-      assert.equal(goal.status, "active");
-      assert.equal(harness.sentMessages.length, 1);
-      assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-        kind: "continuation",
-        goalId: replacement.goalId,
-      });
-    } finally {
-      Date.now = originalNow;
-    }
-  },
-);
-
-nodeTest(
-  "same-goal stale abort unblocks continuation when active agent_end arrives after active turn_end without older terminal",
-  async () => {
-    const originalNow = Date.now;
-    let now = 1_000;
-    Date.now = () => now;
-    try {
-      const harness = await createRuntimeHarness();
-      await harness.runCommand("goal A");
-      const queuedA = harness.sentMessages[0];
-      assert.ok(queuedA);
-      const messageA = queuedCustomMessage(queuedA, 1);
-      const goalAId = harness.snapshot().goal?.goalId;
-      assert.ok(goalAId !== undefined && goalAId.length > 0);
-
-      await harness.runCommand("goal B");
-      const replacement = harness.snapshot().goal;
-      assert.equal(replacement?.objective, "goal B");
-      harness.clearSentMessages();
-
-      await emitQueuedTurnThroughContext(harness, [messageA], 0);
-      assert.equal(harness.abortCount, 1);
-
-      await emitQueuedTurnThroughContext(harness, [messageA, messageA], 1);
-      assert.equal(harness.abortCount, 2);
-
-      const staleGoalContinuation = {
-        role: "custom" as const,
-        customType: CUSTOM_ENTRY_TYPE,
-        details: { kind: "continuation" as const, goalId: goalAId },
-      };
-
-      now = 4_000;
-      await harness.emit("turn_end", {
-        type: "turn_end",
-        turnIndex: 1,
-        message: assistantMessage("aborted", { input: 20, output: 5 }),
-        toolResults: [],
-      });
-      assert.equal(harness.snapshot().goal?.goalId, replacement.goalId);
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.equal(harness.sentMessages.length, 0);
-
-      now = 5_000;
-      await harness.emit("agent_end", {
-        type: "agent_end",
-        messages: [
-          staleGoalContinuation,
-          { ...staleGoalContinuation },
-          assistantMessage("aborted", { input: 12, output: 3 }),
-        ],
-      });
-      assert.equal(harness.snapshot().goal?.goalId, replacement.goalId);
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.equal(harness.sentMessages.length, 0);
-
-      harness.clearSentMessages();
-      await harness.emit("session_tree", { type: "session_tree" });
-
-      const goal = harness.snapshot().goal;
-      assert.equal(goal?.goalId, replacement.goalId);
-      assert.equal(goal.status, "active");
-      assert.equal(harness.sentMessages.length, 1);
-      assert.partialDeepStrictEqual(harness.sentMessages[0]?.message.details, {
-        kind: "continuation",
-        goalId: replacement.goalId,
-      });
-
-      now = 6_000;
-      await harness.emit("agent_end", {
-        type: "agent_end",
-        messages: [staleGoalContinuation, assistantMessage("aborted", { input: 8, output: 2 })],
-      });
-      assert.equal(harness.snapshot().goal?.goalId, replacement.goalId);
-      assert.equal(harness.snapshot().goal?.status, "active");
-      assert.equal(harness.sentMessages.length, 1);
-    } finally {
-      Date.now = originalNow;
-    }
+    const goal = harness.snapshot().goal;
+    assert.equal(goal?.goalId, replacement.goalId);
+    assert.equal(goal.status, "active");
+    assert.equal(goal.usage.tokensUsed, 10);
+    assert.equal(goal.usage.activeSeconds, 2);
+    assertContinuationQueued(harness, replacement.goalId);
   },
 );

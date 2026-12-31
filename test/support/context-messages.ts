@@ -1,3 +1,5 @@
+import type { TextContent } from "@earendil-works/pi-ai";
+
 import { isRecord } from "../../src/validation.ts";
 
 export interface QueuedGoalContextCarrier {
@@ -19,10 +21,10 @@ export function isQueuedGoalContextCarrier(value: unknown): value is QueuedGoalC
   );
 }
 
-export function userContentFromUnknown(content: unknown): { type: "text"; text: string }[] {
+export function userContentFromUnknown(content: unknown): TextContent[] {
   return Array.isArray(content)
     ? content.filter(
-        (part: unknown): part is { type: "text"; text: string } =>
+        (part: unknown): part is TextContent =>
           isRecord(part) && part["type"] === "text" && typeof part["text"] === "string",
       )
     : [];

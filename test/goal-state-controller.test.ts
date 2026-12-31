@@ -1,196 +1,142 @@
 import assert from "node:assert/strict";
-import { isRecord } from "../src/validation.ts";
-import { testUi } from "./support/sdk-fixture.ts";
 import { test as nodeTest } from "node:test";
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { createGoalPersistence } from "../src/goal-persistence.ts";
-import { createGoalStateController } from "../src/goal-state-controller.ts";
-import {
-  createGoalRecoveryMachine,
-  recoveryPhaseNeedsUserStartTurn,
-} from "../src/recovery-machine.ts";
 import type { StatusContext } from "../src/goal-runtime-status.ts";
+import { createGoalStateController } from "../src/goal-state-controller.ts";
+import { createGoalRecoveryMachine } from "../src/recovery-machine.ts";
+import { createThreadGoal, reconstructGoalBranch, updateGoalStatus } from "../src/state.ts";
 import type { ThreadGoal } from "../src/types.ts";
+import { testUi } from "./support/sdk-fixture.ts";
 
-const activeGoal: ThreadGoal = {
-  goalId: "goal-a",
-  objective: "ship it",
-  status: "active",
-  tokenBudget: null,
-  usage: { tokensUsed: 0, activeSeconds: 0 },
-  createdAt: 0,
-  updatedAt: 0,
-};
-
-function createStateControllerTestHarness(goal: ThreadGoal | null = activeGoal) {
-  const recoveryState = createGoalRecoveryMachine();
-  const entries: unknown[] = [];
+function createController(goal: ThreadGoal | null) {
+  const recovery = createGoalRecoveryMachine();
+  const journal: { type: string; customType: string; data: unknown }[] = [];
+  const queued: { goalId: string; savedGoalId: string | undefined }[] = [];
+  let pendingGoalId = goal?.status === "active" ? goal.goalId : null;
+  let refreshCount = 0;
   const pi = {
-    appendEntry(_type: string, data: unknown) {
-      entries.push(data);
+    appendEntry(customType: string, data: unknown) {
+      journal.push({ type: "custom", customType, data });
     },
   } satisfies Pick<ExtensionAPI, "appendEntry">;
-
   const persistence = createGoalPersistence({ pi });
-  if (goal) {
-    persistence.setGoalSnapshot(goal);
-  }
-
-  let refreshCount = 0;
-  const ctx = {
-    mode: "print",
-    ui: testUi(),
-  } satisfies StatusContext;
-
-  const stateController = createGoalStateController({
+  persistence.setGoalSnapshot(goal);
+  const replay = () => reconstructGoalBranch(journal);
+  const noop = () => undefined;
+  const controller = createGoalStateController({
     pi,
     persistence,
-    invalidateDeliveries() {
-      /* No queued deliveries in this persistence fixture. */
-    },
-    getRecoveryState: () => recoveryState,
+    invalidateDeliveries: noop,
+    getRecoveryState: () => recovery,
     transitionEffectHandlers: {
       clearContinuation: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
+        pendingGoalId = null;
       },
-      clearActiveAccounting: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
+      clearActiveAccounting: noop,
+      resetRecovery: noop,
+      clearBudgetWarning: noop,
+      clearHostOverflowRecovery: noop,
+      setRecoveryPausedAttention: noop,
+      markContinuationQueued: (goalId) => {
+        pendingGoalId = goalId;
+        queued.push({ goalId, savedGoalId: replay().snapshot.goal?.goalId });
       },
-      resetRecovery: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
-      },
-      clearBudgetWarning: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
-      },
-      clearHostOverflowRecovery: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
-      },
-      setRecoveryPausedAttention: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
-      },
-      markContinuationQueued: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
-      },
-      stopStatusRefresh: () => {
-        /* Transition effect ordering is exercised in goal-transition.test.ts. */
-      },
+      stopStatusRefresh: noop,
     },
     refreshUi: () => {
       refreshCount += 1;
     },
   });
-
   return {
-    ctx,
-    stateController,
-    entries,
-    persistence,
+    controller,
+    journal,
+    recovery,
+    replay,
+    queued,
+    get pendingGoalId() {
+      return pendingGoalId;
+    },
     get refreshCount() {
       return refreshCount;
-    },
-    get recoveryState() {
-      return recoveryState;
     },
   };
 }
 
-nodeTest("goal snapshots are cloned at persistence and controller boundaries", () => {
-  const sourceGoal: ThreadGoal = {
-    ...activeGoal,
-    goalId: "clone-boundary",
-    usage: { tokensUsed: 1, activeSeconds: 2 },
-  };
-  const harness = createStateControllerTestHarness(sourceGoal);
+nodeTest("goal snapshots cannot be changed by their writers or readers", () => {
+  const goal = createThreadGoal("ship it", null, 1);
+  const { controller } = createController(goal);
 
-  sourceGoal.objective = "mutated source";
-  sourceGoal.usage.tokensUsed = 999;
+  goal.objective = "mutated source";
+  goal.usage.tokensUsed = 999;
+  const read = controller.getGoal();
+  assert.ok(read);
+  assert.equal(read.objective, "ship it");
+  assert.equal(read.usage.tokensUsed, 0);
 
-  const firstRead = harness.stateController.getGoal();
-  assert.ok(firstRead);
-  assert.equal(firstRead.objective, "ship it");
-  assert.equal(firstRead.usage.tokensUsed, 1);
-
-  firstRead.objective = "mutated read";
-  firstRead.usage.tokensUsed = 123;
-
-  const secondRead = harness.stateController.getGoal();
-  assert.ok(secondRead);
-  assert.equal(secondRead.objective, "ship it");
-  assert.equal(secondRead.usage.tokensUsed, 1);
-
-  const directRead = harness.persistence.getGoal();
-  assert.ok(directRead);
-  directRead.usage.activeSeconds = 456;
-  assert.equal(harness.persistence.getGoal()?.usage.activeSeconds, 2);
+  read.objective = "mutated read";
+  read.usage.tokensUsed = 123;
+  assert.partialDeepStrictEqual(controller.getGoal(), {
+    objective: "ship it",
+    usage: { tokensUsed: 0 },
+  });
 });
 
-nodeTest("beginOverflowRecovery without an active goal records user reset only", () => {
-  const harness = createStateControllerTestHarness(null);
+nodeTest("a command queues the replacement only after saving it and clear cancels it", () => {
+  const original = createThreadGoal("original", null, 1);
+  const harness = createController(original);
+  const replacement = createThreadGoal("replacement", null, 2);
+  harness.controller.applyGoalTransition(
+    { kind: "set", nextGoal: replacement, source: "command" },
+    null,
+  );
+  assert.deepEqual(harness.queued, [
+    { goalId: replacement.goalId, savedGoalId: replacement.goalId },
+  ]);
+  assert.equal(harness.pendingGoalId, replacement.goalId);
 
-  harness.stateController.beginOverflowRecovery(harness.ctx);
-  assert.equal(harness.recoveryState.phase.kind, "hostOverflowNeedsUserStart");
-  assert.equal(harness.recoveryState.attention, null);
-  assert.equal(recoveryPhaseNeedsUserStartTurn(harness.recoveryState.phase), true);
-  assert.equal(harness.refreshCount, 0);
-  assert.equal(harness.entries.length, 1);
-
-  harness.stateController.beginOverflowRecovery(harness.ctx);
-  assert.equal(harness.entries.length, 1);
+  harness.controller.applyGoalTransition({ kind: "clear", source: "command" }, null);
+  assert.equal(harness.pendingGoalId, null);
+  assert.deepEqual(harness.replay().snapshot, { goal: null, hasGoal: false });
 });
 
 nodeTest(
-  "beginOverflowRecovery with a paused goal records user reset without pending attention",
+  "active overflow stops continuation, shows recovery, and durably requires user reset",
   () => {
-    const pausedGoal: ThreadGoal = { ...activeGoal, status: "paused" };
-    const harness = createStateControllerTestHarness(pausedGoal);
+    const harness = createController(createThreadGoal("ship it", null, 1));
+    const ctx = { mode: "print", ui: testUi() } satisfies StatusContext;
 
-    harness.stateController.beginOverflowRecovery(harness.ctx);
-    assert.equal(harness.recoveryState.phase.kind, "hostOverflowNeedsUserStart");
-    assert.equal(harness.recoveryState.attention, null);
-    assert.equal(harness.refreshCount, 0);
-    assert.equal(harness.entries.length, 1);
-    const entry = harness.entries[0];
-    assert.ok(isRecord(entry));
-    assert.equal(entry["kind"], "host_overflow_cap_reset");
-    assert.equal(entry["active"], true);
-  },
-);
-
-nodeTest(
-  "beginOverflowRecovery with an active goal records pending attention and durable reset",
-  () => {
-    const harness = createStateControllerTestHarness(activeGoal);
-
-    harness.stateController.beginOverflowRecovery(harness.ctx);
-    assert.equal(harness.recoveryState.phase.kind, "hostOverflowRecoveringNeedsUserStart");
-    assert.deepEqual(harness.recoveryState.attention, {
+    harness.controller.beginOverflowRecovery(ctx);
+    assert.equal(harness.pendingGoalId, null);
+    assert.equal(harness.recovery.phase.kind, "hostOverflowRecoveringNeedsUserStart");
+    assert.deepEqual(harness.recovery.attention, {
       kind: "pending",
       reason: "recovering from context overflow",
     });
     assert.equal(harness.refreshCount, 1);
-    assert.equal(harness.entries.length, 1);
-    const entry = harness.entries[0];
-    assert.ok(isRecord(entry));
-    assert.equal(entry["kind"], "host_overflow_cap_reset");
-    assert.equal(entry["active"], true);
+    assert.equal(harness.replay().hostOverflowCapNeedsUserReset, true);
   },
 );
 
-nodeTest("persistHostOverflowUserReset appends only when phase changes", () => {
-  const harness = createStateControllerTestHarness(null);
+nodeTest("overflow without an active goal persists reset changes without showing recovery", () => {
+  const ctx = { mode: "print", ui: testUi() } satisfies StatusContext;
+  const paused = updateGoalStatus(createThreadGoal("ship it", null, 1), "paused").goal;
+  assert.equal(paused?.status, "paused");
+  for (const goal of [null, paused]) {
+    const harness = createController(goal);
+    harness.controller.beginOverflowRecovery(ctx);
+    harness.controller.beginOverflowRecovery(ctx);
+    harness.controller.persistHostOverflowUserReset(true);
+    assert.equal(harness.recovery.phase.kind, "hostOverflowNeedsUserStart");
+    assert.equal(harness.recovery.attention, null);
+    assert.equal(harness.refreshCount, 0);
+    assert.equal(harness.journal.length, 1);
+    assert.equal(harness.replay().hostOverflowCapNeedsUserReset, true);
 
-  harness.stateController.persistHostOverflowUserReset(true);
-  assert.equal(harness.entries.length, 1);
-
-  harness.stateController.persistHostOverflowUserReset(true);
-  assert.equal(harness.entries.length, 1);
-
-  harness.stateController.persistHostOverflowUserReset(false);
-  assert.equal(harness.entries.length, 2);
-  const cleared = harness.entries[1];
-  assert.ok(isRecord(cleared));
-  assert.equal(cleared["kind"], "host_overflow_cap_reset");
-  assert.equal(cleared["active"], false);
+    harness.controller.persistHostOverflowUserReset(false);
+    assert.equal(harness.journal.length, 2);
+    assert.equal(harness.replay().hostOverflowCapNeedsUserReset, false);
+  }
 });

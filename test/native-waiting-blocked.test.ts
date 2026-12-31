@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { test as nodeTest } from "node:test";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { reconstructGoal } from "../src/state.ts";
 import { CUSTOM_ENTRY_TYPE } from "../src/types.ts";
 import { isRecord } from "../src/validation.ts";
-import { complete, fixture, resumeAndComplete } from "./support/native-fixture.ts";
+import { complete, fixture, forkSnapshot, resumeAndComplete } from "./support/native-fixture.ts";
 
 nodeTest(
   "native blocked goal stays blocked across input, compaction, reload and fork until explicit resume",
@@ -63,13 +62,7 @@ nodeTest(
     await h.session.compact();
     await h.session.reload();
     assert.deepEqual(h.goal(), saved);
-    const file = h.session.sessionManager.getSessionFile();
-    assert.ok(file !== undefined && file.length > 0);
-    const fork = SessionManager.forkFrom(
-      file,
-      h.session.sessionManager.getCwd(),
-      join(h.session.sessionManager.getSessionDir(), "fork"),
-    );
+    const fork = forkSnapshot(h.session.sessionManager, "blocked-fork");
     assert.deepEqual(reconstructGoal(fork.getBranch()).goal, saved);
     assert.equal(
       h.faux.state.callCount,
@@ -117,13 +110,7 @@ nodeTest(
     await h.session.compact();
     await h.session.reload();
     assert.deepEqual(h.goal(), saved);
-    const file = h.session.sessionManager.getSessionFile();
-    assert.ok(file !== undefined && file.length > 0);
-    const fork = SessionManager.forkFrom(
-      file,
-      h.session.sessionManager.getCwd(),
-      join(h.session.sessionManager.getSessionDir(), "waiting-fork"),
-    );
+    const fork = forkSnapshot(h.session.sessionManager, "waiting-fork");
     assert.deepEqual(reconstructGoal(fork.getBranch()).goal, saved);
     assert.equal(h.faux.state.callCount, 3, "maintenance does not wake a wait");
 
@@ -180,34 +167,48 @@ nodeTest(
   },
 );
 
-for (const route of ["custom", "user"] as const) {
+const steeredWaitingRoutes: ReadonlyArray<{
+  name: "custom" | "user";
+  send: (pi: ExtensionAPI) => void;
+}> = [
+  {
+    name: "custom",
+    send(pi) {
+      pi.sendMessage(
+        {
+          customType: "explorer-result",
+          content: "Explorer alpha has finished; verification passed.",
+          display: true,
+        },
+        { triggerTurn: true, deliverAs: "steer" },
+      );
+    },
+  },
+  {
+    name: "user",
+    send(pi) {
+      pi.sendUserMessage("Here is explorer alpha's verified report.", { deliverAs: "steer" });
+    },
+  },
+];
+
+for (const route of steeredWaitingRoutes) {
   nodeTest(
-    `native ${route} input steered during the waiting tool wakes its next turn`,
+    `native ${route.name} input steered during the waiting tool wakes its next turn`,
     async (t) => {
       let delivered = false;
-      const h = await fixture(t, false, [
-        (pi) => {
-          pi.on("tool_execution_end", (event) => {
-            if (event.toolName === "update_goal" && !delivered) {
-              delivered = true;
-              if (route === "custom") {
-                pi.sendMessage(
-                  {
-                    customType: "explorer-result",
-                    content: "Explorer alpha has finished; verification passed.",
-                    display: true,
-                  },
-                  { triggerTurn: true, deliverAs: "steer" },
-                );
-              } else {
-                pi.sendUserMessage("Here is explorer alpha's verified report.", {
-                  deliverAs: "steer",
-                });
+      const h = await fixture(t, {
+        extraFactories: [
+          (pi) => {
+            pi.on("tool_execution_end", (event) => {
+              if (event.toolName === "update_goal" && !delivered) {
+                delivered = true;
+                route.send(pi);
               }
-            }
-          });
-        },
-      ]);
+            });
+          },
+        ],
+      });
       h.faux.setResponses([
         waitForExplorer(),
         complete(),

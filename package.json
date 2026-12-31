@@ -30,11 +30,11 @@
   ],
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node --test --test-randomize test/*.test.ts",
     "test:python": "python3 -W error -m unittest discover -s test -p 'test_*.py'",
     "typecheck": "tsc",
     "typecheck:python": "node scripts/python-policy.ts typecheck",
-    "test:quality": "node --test test/quality/*.test.ts",
+    "test:quality": "node --test --test-randomize test/quality/*.test.ts",
     "lint": "oxlint --deny-warnings .",
     "lint:agent": "oxlint --deny-warnings --format=agent .",
     "lint:fix": "oxlint --fix .",

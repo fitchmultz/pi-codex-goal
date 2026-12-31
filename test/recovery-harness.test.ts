@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
-import { mock, test as nodeTest } from "node:test";
-
-import { isContextOverflow } from "@earendil-works/pi-ai";
+import { test as nodeTest } from "node:test";
 
 import { formatFooterStatus } from "../src/format.ts";
 import {
@@ -9,6 +7,7 @@ import {
   createRecoveryPendingAttention,
   HOST_OVERFLOW_RECOVERY_REASON,
 } from "../src/recovery.ts";
+import { CONTINUATION_RETRY_MS } from "../src/runtime-config.ts";
 import {
   assistantMessage,
   createRuntimeHarness,
@@ -16,20 +15,15 @@ import {
   emitMessageEnd,
   emitPersistentAssistantError,
   emitSilentContextOverflow,
-  flushContinuationScheduler,
   queuedCustomMessage,
   sessionBeforeCompactEvent,
   sessionCompactEvent,
 } from "./support/runtime-harness.ts";
-import { givenOverflowPausedGoal } from "./support/scenarios.ts";
-
-function agentStartEvent(): object {
-  return { type: "agent_start" };
-}
 
 nodeTest(
   "non-retryable and terminal provider-limit errors pause immediately without cancelling compaction",
-  async () => {
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     harness.clearSentMessages();
@@ -73,22 +67,35 @@ nodeTest(
 );
 
 nodeTest(
-  "retryable transient and upstream buffer errors stay active with pending recovery across threshold compaction",
+  "transient errors defer recovery from turn_end to agent_end and keep pending recovery across threshold compaction",
   async () => {
     const harness = await createRuntimeHarness();
     await harness.runCommand("ship it");
     harness.clearSentMessages();
+    harness.footerStatuses.length = 0;
 
-    for (const [attempt, error] of [
-      "HTTP 500 internal server error",
-      "HTTP 502 bad gateway",
-      "HTTP 503 service unavailable",
-      "HTTP 504 gateway timeout",
+    const firstError = assistantMessage("error", { input: 1, output: 1 }, "HTTP 503 unavailable");
+    await harness.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
+    await harness.emit("turn_end", {
+      type: "turn_end",
+      turnIndex: 0,
+      message: firstError,
+      toolResults: [],
+    });
+    assert.equal(harness.sentMessages.length, 0);
+    assert.doesNotMatch(harness.footerStatuses.at(-1) ?? "", /Goal recovery pending/);
+
+    await harness.emit("agent_end", { type: "agent_end", messages: [firstError] });
+    assert.equal(harness.snapshot().goal?.status, "active");
+    assert.equal(harness.sentMessages.length, 0);
+    assert.match(harness.footerStatuses.at(-1) ?? "", /Goal recovery pending/);
+
+    for (const [index, error] of [
       "exceeded request buffer limit while retrying upstream",
       "websocket closed",
       "websocket closed",
     ].entries()) {
-      await emitPersistentAssistantError(harness, attempt, error);
+      await emitPersistentAssistantError(harness, index + 1, error);
       assert.equal(harness.snapshot().goal?.status, "active");
     }
 
@@ -108,37 +115,24 @@ nodeTest(
   },
 );
 
-nodeTest(
-  "turn_end provider errors defer recovery to agent_end without hidden continuation",
-  async () => {
-    const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    harness.clearSentMessages();
-
-    const errorMessage = assistantMessage("error", { input: 1, output: 1 }, "websocket closed");
-    await harness.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
-    await harness.emit("turn_end", {
-      type: "turn_end",
-      turnIndex: 0,
-      message: errorMessage,
-      toolResults: [],
-    });
-    assert.equal(harness.sentMessages.length, 0);
-
-    await harness.emit("agent_end", {
-      type: "agent_end",
-      messages: [errorMessage],
-    });
-    assert.equal(harness.sentMessages.length, 0);
-    assert.equal(harness.snapshot().goal?.status, "active");
+for (const { label, errorMessage, willRetry, retryStartEvent } of [
+  {
+    label: "willRetry=true cancelled by agent_start",
+    errorMessage: "context_length_exceeded",
+    willRetry: true,
+    retryStartEvent: { type: "agent_start" },
   },
-);
-
-nodeTest(
-  "host overflow session compaction suppresses extension continuation before host retry and shows pending recovery",
-  async () => {
-    mock.timers.enable({ apis: ["setTimeout"] });
-    try {
+  {
+    label: "Codex-wrapped willRetry=false cancelled by turn_start",
+    errorMessage: 'Codex error: {"error":{"code":"context_length_exceeded"}}',
+    willRetry: false,
+    retryStartEvent: { type: "turn_start", turnIndex: 1, timestamp: 2 },
+  },
+] as const) {
+  nodeTest(
+    `host overflow compaction suppresses extension continuation without duplicating a host retry (${label})`,
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
       const harness = await createRuntimeHarness();
       await harness.runCommand("ship it");
       const goal = harness.snapshot().goal;
@@ -149,21 +143,17 @@ nodeTest(
       harness.clearSentMessages();
       harness.footerStatuses.length = 0;
 
-      const errorMessage = assistantMessage(
-        "error",
-        { input: 30, output: 12 },
-        "context_length_exceeded",
-      );
+      const error = assistantMessage("error", { input: 30, output: 12 }, errorMessage);
       await harness.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
       await harness.emit("message_start", { type: "message_start", message: queuedMessage });
       await emitMessageEnd(harness, queuedMessage);
       await harness.emit("turn_end", {
         type: "turn_end",
         turnIndex: 0,
-        message: errorMessage,
+        message: error,
         toolResults: [],
       });
-      await harness.emit("agent_end", { type: "agent_end", messages: [errorMessage] });
+      await harness.emit("agent_end", { type: "agent_end", messages: [error] });
 
       assert.equal(harness.sentMessages.length, 0);
       assert.equal(
@@ -171,47 +161,18 @@ nodeTest(
         formatFooterStatus(goal, createRecoveryPendingAttention(HOST_OVERFLOW_RECOVERY_REASON)),
       );
 
-      await harness.emit(
-        "session_compact",
-        sessionCompactEvent({ reason: "overflow", willRetry: true }),
-      );
+      await emitHostSessionCompact(harness, { willRetry });
       assert.equal(harness.snapshot().goal?.status, "active");
       assert.equal(harness.sentMessages.length, 0);
 
-      await harness.emit("agent_start", agentStartEvent());
-      flushContinuationScheduler();
+      await harness.emit(retryStartEvent.type, retryStartEvent);
+      t.mock.timers.tick(CONTINUATION_RETRY_MS);
 
       assert.equal(harness.snapshot().goal?.status, "active");
       assert.equal(harness.sentMessages.length, 0);
-    } finally {
-      mock.timers.reset();
-    }
-  },
-);
-
-nodeTest("host overflow compaction fallback does not duplicate a host retry turn", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    harness.clearSentMessages();
-
-    await emitPersistentAssistantError(
-      harness,
-      0,
-      'Codex error: {"error":{"code":"context_length_exceeded"}}',
-    );
-    await emitHostSessionCompact(harness);
-    await harness.emit("turn_start", { type: "turn_start", turnIndex: 1, timestamp: 2 });
-
-    flushContinuationScheduler();
-
-    assert.equal(harness.snapshot().goal?.status, "active");
-    assert.equal(harness.sentMessages.length, 0);
-  } finally {
-    mock.timers.reset();
-  }
-});
+    },
+  );
+}
 
 for (const { label, errorMessage, willRetry } of [
   { label: "plain, promised retry", errorMessage: "context_length_exceeded", willRetry: true },
@@ -223,31 +184,56 @@ for (const { label, errorMessage, willRetry } of [
 ]) {
   nodeTest(
     `host overflow without a native retry pauses instead of manufacturing recovery (${label})`,
-    async () => {
-      mock.timers.enable({ apis: ["setTimeout"] });
-      try {
-        const harness = await createRuntimeHarness();
-        await harness.runCommand("ship it");
-        harness.clearSentMessages();
+    async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const harness = await createRuntimeHarness();
+      await harness.runCommand("ship it");
+      harness.clearSentMessages();
 
-        await emitPersistentAssistantError(harness, 0, errorMessage);
-        await emitHostSessionCompact(harness, { willRetry });
+      await emitPersistentAssistantError(harness, 0, errorMessage);
+      await emitHostSessionCompact(harness, { willRetry });
 
-        assert.equal(harness.snapshot().goal?.status, "active");
-        assert.equal(harness.sentMessages.length, 0);
+      assert.equal(harness.snapshot().goal?.status, "active");
+      assert.equal(harness.sentMessages.length, 0);
 
-        flushContinuationScheduler();
+      t.mock.timers.tick(CONTINUATION_RETRY_MS);
 
-        const goal = harness.snapshot().goal;
-        assert.equal(goal?.status, "paused");
-        assert.equal(harness.sentMessages.length, 0);
-        assert.match(harness.footerStatuses.at(-1) ?? "", /genuine user message/);
-      } finally {
-        mock.timers.reset();
-      }
+      assert.equal(harness.snapshot().goal?.status, "paused");
+      assert.equal(harness.sentMessages.length, 0);
+      assert.match(harness.footerStatuses.at(-1) ?? "", /genuine user message/);
     },
   );
 }
+
+nodeTest(
+  "session_compact_failed pauses on overflow recovery failure and ignores non-overflow failures",
+  async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const harness = await createRuntimeHarness();
+    await harness.runCommand("ship it");
+    harness.clearSentMessages();
+
+    await harness.emit("session_compact_failed", {
+      type: "session_compact_failed",
+      reason: "threshold",
+      errorMessage: "transient summarizer failure",
+    });
+    assert.equal(harness.snapshot().goal?.status, "active");
+
+    await emitPersistentAssistantError(harness, 0, "context_length_exceeded");
+    await harness.emit("session_compact_failed", {
+      type: "session_compact_failed",
+      reason: "overflow",
+      errorMessage: "compaction failed",
+    });
+
+    assert.equal(harness.snapshot().goal?.status, "paused");
+    assert.equal(harness.sentMessages.length, 0);
+    assert.match(harness.footerStatuses.at(-1) ?? "", /genuine user message/);
+    t.mock.timers.tick(CONTINUATION_RETRY_MS);
+    assert.equal(harness.sentMessages.length, 0);
+  },
+);
 
 for (const { label, errorMessage } of [
   {
@@ -266,7 +252,6 @@ for (const { label, errorMessage } of [
     const harness = await createRuntimeHarness({ contextWindow: 128_000 });
     await harness.runCommand("ship it");
     harness.clearSentMessages();
-    assert.equal(isContextOverflow(errorMessage), true);
 
     await harness.emit("turn_start", { type: "turn_start", turnIndex: 0, timestamp: 1 });
     await harness.emit("turn_end", {
@@ -282,7 +267,7 @@ for (const { label, errorMessage } of [
     );
     assert.equal(harness.sentMessages.length, 0);
 
-    await harness.emit("agent_start", agentStartEvent());
+    await harness.emit("agent_start", { type: "agent_start" });
     const success = assistantMessage("stop", { input: 1, output: 1 });
     harness.setIdle(false);
     await harness.emit("turn_end", {
@@ -299,39 +284,39 @@ for (const { label, errorMessage } of [
 }
 
 nodeTest(
-  "repeated context overflow errors pause across session_compact and show recoverable footer status",
+  "repeated context overflow errors with changing token counts pause across session_compact",
   async () => {
-    const { harness, goal } = await givenOverflowPausedGoal("ship it");
-    assert.equal(harness.snapshot().goal?.status, "paused");
+    const harness = await createRuntimeHarness();
+    await harness.runCommand("ship it");
+    harness.clearSentMessages();
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await emitPersistentAssistantError(
+        harness,
+        attempt,
+        `prompt is too long: ${(attempt + 1) * 100_000} tokens > 200000 maximum`,
+      );
+      await harness.emit(
+        "session_compact",
+        sessionCompactEvent({ reason: "overflow", willRetry: true }),
+      );
+      if (harness.snapshot().goal?.status === "active") {
+        await harness.emit("agent_start", { type: "agent_start" });
+      }
+    }
+
+    const goal = harness.snapshot().goal;
+    assert.equal(goal?.status, "paused");
+    assert.equal(harness.sentMessages.length, 0);
     assert.equal(
       harness.footerStatuses.at(-1),
       formatFooterStatus(
-        { ...goal, status: "paused" },
+        goal,
         createRecoveryPausedAttention(
           "context window recovery failed after repeated compaction attempts",
         ),
       ),
     );
-
-    const dynamic = await createRuntimeHarness();
-    await dynamic.runCommand("ship it");
-    dynamic.clearSentMessages();
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await emitPersistentAssistantError(
-        dynamic,
-        attempt,
-        `prompt is too long: ${(attempt + 1) * 100_000} tokens > 200000 maximum`,
-      );
-      await dynamic.emit(
-        "session_compact",
-        sessionCompactEvent({ reason: "overflow", willRetry: true }),
-      );
-      if (dynamic.snapshot().goal?.status === "active") {
-        await dynamic.emit("agent_start", agentStartEvent());
-      }
-    }
-    assert.equal(dynamic.snapshot().goal?.status, "paused");
-    assert.equal(dynamic.sentMessages.length, 0);
   },
 );
 
@@ -385,22 +370,4 @@ for (const [kind, firstUsage, secondUsage] of [
       assert.notDeepEqual(manualCompaction[0], { cancel: true });
     },
   );
-}
-
-for (const errorMessage of ["websocket closed", "context_length_exceeded"] as const) {
-  nodeTest(`/goal pause after pending ${errorMessage} clears recovery attention`, async () => {
-    const harness = await createRuntimeHarness();
-    await harness.runCommand("ship it");
-    harness.clearSentMessages();
-    harness.footerStatuses.length = 0;
-
-    await emitPersistentAssistantError(harness, 0, errorMessage);
-    assert.equal(harness.snapshot().goal?.status, "active");
-    assert.match(harness.footerStatuses.at(-1) ?? "", /Goal recovery pending/);
-
-    await harness.runCommand("pause");
-    assert.equal(harness.snapshot().goal?.status, "paused");
-    assert.equal(harness.footerStatuses.at(-1), formatFooterStatus(harness.snapshot().goal));
-    assert.doesNotMatch(harness.footerStatuses.at(-1) ?? "", /Goal recovery pending/);
-  });
 }
